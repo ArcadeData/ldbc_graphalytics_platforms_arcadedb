@@ -14,6 +14,8 @@ from .hugegraph import run_benchmark as _hugegraph
 from .arcadedb import run_benchmark as _arcadedb, run_benchmark_native as _arcadedb_native
 from .surrealdb import run_benchmark as _surrealdb
 from .dgraph import run_benchmark as _dgraph
+from .orientdb import run_benchmark as _orientdb
+from .youtrackdb import run_benchmark as _youtrackdb
 
 AVAILABLE_SYSTEMS = {
     "arcadedb": ("ArcadeDB-Docker", _arcadedb),
@@ -28,6 +30,8 @@ AVAILABLE_SYSTEMS = {
     "hugegraph": ("HugeGraph", _hugegraph),
     "surrealdb": ("SurrealDB", _surrealdb),
     "dgraph": ("Dgraph", _dgraph),
+    "orientdb": ("OrientDB", _orientdb),          # BFS only (SQL TRAVERSE), embedded runner; same code as youtrackdb
+    "youtrackdb": ("YouTrackDB", _youtrackdb),    # JetBrains' fork of OrientDB; no TRAVERSE in 0.5.0-beta: all N/A
 }
 
 GRAPHALYTICS_METRICS = ["load", "pagerank", "wcc", "lcc", "bfs", "sssp", "cdlp"]
@@ -38,3 +42,5 @@ GRAPHALYTICS_METRICS = ["load", "pagerank", "wcc", "lcc", "bfs", "sssp", "cdlp"]
 DEFAULT_EXCLUDE = {"surrealdb", "dgraph"}
 # arcadedb-native is a variant of ArcadeDB, not another vendor: name it explicitly (next to arcadedb) to compare the two builds.
 DEFAULT_EXCLUDE.add("arcadedb-native")
+# OrientDB and YouTrackDB have no graph algorithms except BFS (SQL TRAVERSE): five of six metrics are N/A. Name them explicitly.
+DEFAULT_EXCLUDE |= {"orientdb", "youtrackdb"}

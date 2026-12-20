@@ -88,7 +88,7 @@ Every number is a **warm** number (first call discarded, median of 3 timed runs)
 | Benchmark | What it measures | Detailed page |
 |---|---|---|
 | Graphalytics, official framework (Mode 1) | ArcadeDB only, official LDBC harness, one graph load per algorithm | [docs/benchmark-graphalytics-official.md](docs/benchmark-graphalytics-official.md) |
-| Graphalytics, multi-vendor (Mode 2), `datagen-7_5-fb` | 6 algorithms, 10 systems, 633K vertices / 34M edges | [docs/benchmark-graphalytics-multivendor.md](docs/benchmark-graphalytics-multivendor.md) |
+| Graphalytics, multi-vendor (Mode 2), `datagen-7_5-fb` | 6 algorithms, 10 systems (plus OrientDB, BFS only, and YouTrackDB, all N/A), 633K vertices / 34M edges | [docs/benchmark-graphalytics-multivendor.md](docs/benchmark-graphalytics-multivendor.md) |
 | Graphalytics, multi-vendor, `graph500-22` | 5 algorithms, 10 systems, 2.4M vertices / 64M edges | [docs/benchmark-graphalytics-graph500-22.md](docs/benchmark-graphalytics-graph500-22.md) |
 | LSQB SF1 (Mode 3) | 9 subgraph pattern matching queries, 10 systems | [docs/benchmark-lsqb.md](docs/benchmark-lsqb.md) |
 | ArcadeDB native image against the JVM Docker image | `arcadedata/arcadedb:latest-native` (GraalVM, no JVM) and a JVM image of the same engine commit on both Graphalytics graphs: compute equal to 1.6x slower, wall-clock slower, start-up 4.5x faster, 20-40% less peak memory | [docs/benchmark-arcadedb-native-image.md](docs/benchmark-arcadedb-native-image.md) |
@@ -111,8 +111,12 @@ Seconds, **engine-reported compute time** of the algorithm (like the official Gr
 | ArangoDB \* | 726 | 70.3 | 23.9 | 35.6 | N/A | 142 | 211✗ | 21.1 |
 | FalkorDB | 116 | 0.96✗ | 0.96 | 0.059 | N/A | N/A | 6.96✗ | 8.3 |
 | HugeGraph | 34.7 | 2.45 | 0.306 | 0.201 | 115 | N/A | 22.3✗ | 4.0 |
+| OrientDB 3.2.59 ‖ | 2049 | N/A | N/A | 239 | N/A | N/A | N/A | 16.0 |
+| YouTrackDB 0.5.0-beta ‖ | N/A | N/A | N/A | N/A | N/A | N/A | N/A | n/a |
 
 ♦ DuckPGQ's WCC varies between 1.8 s and 8.0 s across runs on this machine (median of three runs shown).
+
+‖ Embedded, SQL only, both on Temurin 21, measured 2026-12-20 (OrientDB 3.2.59 `orientdb:3.2.59`, YouTrackDB `0.5.0-beta-2026-12-05`). Neither engine has PageRank, WCC, CDLP, LCC or SSSP, so OrientDB runs **BFS only**: `TRAVERSE both('Connects') ... STRATEGY BREADTH_FIRST` from vertex 6, compute-only summary in process; its warm-up call took 201.5 s (over the 60 s rule), so the value is one timed run, and the full output of all 633,432 vertices matches the official reference 100%. The load goes through SQL (34.2M `CREATE EDGE`, 16.7K edges/s); peak memory is the container (12 GB heap plus a 17.7 GB default disk cache). YouTrackDB's SQL has **no `TRAVERSE` statement** (the probe is rejected by its parser), so the driver reports every metric N/A without loading. Details: [docs/benchmark-graphalytics-multivendor.md](docs/benchmark-graphalytics-multivendor.md#orientdb-and-youtrackdb-bfs-only).
 
 ### Graphalytics, `graph500-22` (2,396,657 vertices, 64,155,735 edges)
 
@@ -149,17 +153,17 @@ Seconds; ArcadeDB embedded is shown with the Graph Analytical View (OLAP) and wi
 | PostgreSQL | 15.1 | 9.17 | 0.65 | 1.60 | 6.35 | 2.17 | 15.50 | 11.16 | 3.39 | 50.62 | 0.5 |
 | Memgraph | 222.2 | 58.06 | timeout | timeout | 4.30 | 3.54 | 121.15 | 4.92 | 3.02 | timeout | 3.1 |
 | FalkorDB | 659.3 | 36.43 | 53.78 | 4.59 | 3.53 | 3.93 | 40.93 | 47.96 | 4.90 | 225.22 | 2.4 |
-| OrientDB 3.2.59 † | 765.1 | timeout | 138.24 | timeout | 84.88 | 113.78 | timeout | 134.89 | 151.22 | timeout | 10.4 |
+| OrientDB 3.2.59 † | 676.2 | timeout | 103.67 | timeout | 78.86 | 100.68 | timeout | 114.02 | 124.63 | timeout | 11.2 |
 | YouTrackDB 0.5.0-beta † | 606.4 | 265.35 | 27.22 | timeout | 20.31 | 22.45 | timeout | 38.98 | 32.77 | timeout | 14.9 |
 
-† Embedded, SQL `MATCH` (neither engine has Cypher), measured 2026-12-19 with the same method; every answered query matches the official count. Details: [docs/benchmark-lsqb.md](docs/benchmark-lsqb.md#orientdb-and-youtrackdb-lsqb).
+† Embedded, SQL `MATCH` (neither engine has Cypher), both on Temurin 21 (OrientDB measured 2026-12-20, YouTrackDB 2026-12-19) with the same method; every answered query matches the official count. Details: [docs/benchmark-lsqb.md](docs/benchmark-lsqb.md#orientdb-and-youtrackdb-lsqb).
 
 ## More
 
 - [docs/benchmark-graphalytics-official.md](docs/benchmark-graphalytics-official.md), [docs/benchmark-graphalytics-multivendor.md](docs/benchmark-graphalytics-multivendor.md), [docs/benchmark-graphalytics-graph500-22.md](docs/benchmark-graphalytics-graph500-22.md), [docs/benchmark-lsqb.md](docs/benchmark-lsqb.md), [docs/benchmark-arcadedb-native-image.md](docs/benchmark-arcadedb-native-image.md): one page per benchmark (how to run, method, full tables, notes).
 - [docs/vendor-notes.md](docs/vendor-notes.md): SurrealDB and Dgraph (excluded from default runs, see also [SURREALDB.md](SURREALDB.md)), FalkorDB, OrientDB and YouTrackDB (LSQB, SQL `MATCH`, excluded from default runs), and TigerGraph (not benchmarked: its license forbids it).
 - [docs/architecture.md](docs/architecture.md): file structure, the Graph Analytical View (CSR) engine, execution modes.
-- [ArcadeDB-release-progress.md](ArcadeDB-release-progress.md): ArcadeDB across releases. `results-*.md`: raw results and history of earlier runs (latest: [results-lsqb-orientdb-youtrackdb-2026-12-19.md](results-lsqb-orientdb-youtrackdb-2026-12-19.md), OrientDB and YouTrackDB on LSQB SF1; earlier: [results-min-memory-11013-2026-10-30.md](results-min-memory-11013-2026-10-30.md), container RAM of ArcadeDB against Neo4j and Memgraph for the same workload after ArcadeDB #11013, with a chart; [results-min-memory-2026-10-30.md](results-min-memory-2026-10-30.md), the smallest heap / memory limit at which ArcadeDB, Neo4j and Memgraph run the suite, and [results-jvm-memory-2026-10-29.md](results-jvm-memory-2026-10-29.md), what ArcadeDB and Neo4j use under the fixed 12 GB heap). `CLAUDE.md`: benchmark rules for the harness.
+- [ArcadeDB-release-progress.md](ArcadeDB-release-progress.md): ArcadeDB across releases. `results-*.md`: raw results and history of earlier runs (latest: [results-lsqb-orientdb-youtrackdb-2026-12-19.md](results-lsqb-orientdb-youtrackdb-2026-12-19.md), [results-graphalytics-bfs-orientdb-youtrackdb-2026-12-20.md](results-graphalytics-bfs-orientdb-youtrackdb-2026-12-20.md), OrientDB and YouTrackDB on LSQB SF1 and on Graphalytics BFS; earlier: [results-min-memory-11013-2026-10-30.md](results-min-memory-11013-2026-10-30.md), container RAM of ArcadeDB against Neo4j and Memgraph for the same workload after ArcadeDB #11013, with a chart; [results-min-memory-2026-10-30.md](results-min-memory-2026-10-30.md), the smallest heap / memory limit at which ArcadeDB, Neo4j and Memgraph run the suite, and [results-jvm-memory-2026-10-29.md](results-jvm-memory-2026-10-29.md), what ArcadeDB and Neo4j use under the fixed 12 GB heap). `CLAUDE.md`: benchmark rules for the harness.
 
 ## License
 

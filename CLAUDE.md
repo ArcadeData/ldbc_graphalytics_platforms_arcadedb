@@ -63,12 +63,23 @@ python3 benchmark.py --reset neo4j      # force reload + run
 ```
 
 **Default vendors**: arcadedb, kuzu, ladybug, duckpgq, memgraph, neo4j, arangodb, falkordb, hugegraph
-**Excluded by default** (must name explicitly): surrealdb, dgraph, arcadedb-native
+**Excluded by default** (must name explicitly): surrealdb, dgraph, arcadedb-native, orientdb, youtrackdb
 
 `arcadedb-native` is the GraalVM native-image build of the ArcadeDB server (`arcadedata/arcadedb:latest-native`, override with `ARCADEDB_NATIVE_IMAGE`), driven by the same code as `arcadedb`
 (HTTP, OpenCypher, same validation). It is a variant of ArcadeDB, not another vendor. Compare it only with a JVM image built from the **same engine commit** (`ARCADEDB_IMAGE=<image>`; the native image is
 published on its own schedule): `scripts/native_vs_jvm.py` does the paired, interleaved runs (3 runs per variant, quiet-machine gate, discards contended attempts) and writes `native-vs-jvm.md`.
 Results and caveats: `docs/benchmark-arcadedb-native-image.md`.
+
+`orientdb` and `youtrackdb` (same runner family as in Mode 3, `orient/OrientFamilyBfs.java`, SQL only) can run **BFS only**: neither engine has PageRank, WCC, CDLP, LCC or SSSP procedures, so
+those five metrics are N/A. BFS is `TRAVERSE both('Connects') FROM <vertex 6> STRATEGY BREADTH_FIRST` on the graph loaded once (each undirected edge stored once, traversed with `both()`); the timed call
+is compute only (reached vertices incl. the source, max distance, checked against the reference by `check_summary`) and the full output is exported untimed for `scripts/validate_outputs.py`.
+The driver probes the engine for `TRAVERSE` first: **YouTrackDB 0.5.0-beta-2026-12-05 has no `TRAVERSE` statement**, so it reports all six algorithms N/A in about 2 s and loads nothing (a later image
+that accepts it runs the BFS unchanged). OrientDB 3.2.59 (Temurin 21) loads in 2049 s and answers BFS in 238.7 s (validated, 100% of the 633,432 vertices; first run 2026-12-20, `docs/benchmark-graphalytics-multivendor.md`).
+`scripts/graphalytics_mini_bfs.py` builds a 20K-vertex subset of `datagen-7_5-fb` with its official reference (distances preserved) to smoke-test a runner change in seconds before the 34-minute load.
+```bash
+cd ldbc-native
+python3 benchmark.py orientdb youtrackdb --vendor-timeout 14400     # the first run loads ~34M edges through SQL (about 20 minutes each)
+```
 
 #### ArcadeDB Embedded (Mode 2)
 
@@ -97,7 +108,8 @@ python3 lsqb_benchmark.py --reset arcadedb   # force reload
 
 `orientdb` (3.2.59, `orientdb:3.2.59`) and `youtrackdb` (JetBrains' fork of OrientDB, `youtrackdb/youtrackdb-server:0.5.0-beta-2026-12-05`) run **the same Java code**,
 `orient/OrientFamilyLsqb.java`, against a 20-line adapter per engine (`SqlEngine`), with SQL only (MATCH; no Cypher exists in either). The runner is started with
-`docker exec` in the engine's own image (OrientDB: Java 8, YouTrackDB: Temurin 21; both with `-Xms12g -Xmx12g`), embedded, because YouTrackDB's server is a Gremlin
+`docker exec` in the engine's own image, both on **the same Temurin 21** (the JDK of the YouTrackDB image; OrientDB's official image ships Java 8, so that JDK is copied out once into
+`~/.cache/ldbc-graph-bench/jdk/` and mounted into its container; `ORIENTDB_JVM=image` runs the image's Java 8 instead) with `-Xms12g -Xmx12g`, embedded, because YouTrackDB's server is a Gremlin
 Server with no HTTP SQL endpoint and no release jars. Driver: `shared/orient_family.py`; details and findings: `docs/vendor-notes.md`.
 ```bash
 cd lsqb
@@ -125,7 +137,7 @@ MUST use **Eclipse Temurin 25** with `-XX:+UseCompactObjectHeaders`. **Never use
 Graal JIT was 2-4x slower and erratic on the vectorised OLAP paths) and no other JDK for published numbers.
 `shared/bench_java.py` finds Temurin 25 (`LDBC_JAVA_HOME`, `~/Library/Java/JavaVirtualMachines`, ...) and
 refuses anything else; `weekend.py` and `scripts/run_mode1.py` use it automatically, so no flags are needed.
-The rule is about ArcadeDB. Other vendors' engines run on the JVM their own image ships (OrientDB 3.2.59: Java 8; YouTrackDB: Temurin 21; Neo4j: its image); say which one in the results.
+The rule is about ArcadeDB. Other vendors' engines run on the JVM their own image ships (Neo4j: its image); say which one in the results. OrientDB and YouTrackDB are the exception: both run on the same Temurin 21 (YouTrackDB's own; OrientDB's image ships Java 8), so that the comparison between them is about the engines.
 When running by hand: `$TEMURIN_HOME/bin/java --add-modules jdk.incubator.vector -Xms12g -Xmx12g -XX:+UseCompactObjectHeaders ...`.
 Compact headers are OFF by default in Java 25 (`server.sh` only enables them when the JVM supports them), so the flag
 must be passed explicitly. Reference numbers for JDK 21 vs GraalVM 25 vs Temurin 25 are in
@@ -305,7 +317,7 @@ Each vendor benchmark MUST follow this lifecycle:
 | ArangoDB | `arangodb` | none |
 | FalkorDB | `falkordb` | `/tmp/falkordb_benchmark` |
 | HugeGraph | `vermeer-master`, `vermeer-worker` + network `hugegraph-net` | none |
-| OrientDB / YouTrackDB (LSQB) | `orientdb-lsqb` / `youtrackdb-lsqb` (idle container, the runner is `docker exec`ed) | none (data under `~/.cache/ldbc-graph-bench/data/lsqb-<vendor>-<image id>`) |
+| OrientDB / YouTrackDB (LSQB, Graphalytics) | `orientdb-lsqb` / `youtrackdb-lsqb`, `orientdb-graphalytics` / `youtrackdb-graphalytics` (idle container, the runner is `docker exec`ed) | none (data under `~/.cache/ldbc-graph-bench/data/<suite>-<vendor>-<image id>`) |
 
 ### Docker setup commands per vendor
 

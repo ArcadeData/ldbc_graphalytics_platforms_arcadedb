@@ -27,7 +27,7 @@ HEAP = os.environ.get("BENCH_JVM_HEAP", "12g")
 class Spec:
     def __init__(self, name, image, ports=(), env=None, volumes=(), args=(),
                  ready_port=None, ready_timeout=240, settle=0, stop_timeout=180, run_args=(),
-                 ready_probe=None, max_map_count=None):
+                 ready_probe=None, max_map_count=None, prepare=None):
         self.name = name
         self.image = image
         self.ports = list(ports)        # ["host:container", ...]
@@ -43,6 +43,7 @@ class Spec:
         # before the engine behind it does (Memgraph while it recovers its data, Postgres during initdb)
         self.ready_probe = ready_probe
         self.max_map_count = max_map_count  # kernel setting of the Docker VM that the engine needs (Memgraph: 524288)
+        self.prepare = prepare              # callable run before `docker run` (host side set-up of something the container mounts)
 
 
 def _docker(*args, check=False, timeout=600):
@@ -133,6 +134,8 @@ def ensure_running(suite, key, spec, log=print):
         log(f"  Container {spec.name} already running, reusing it")
         return iid
     _docker("rm", "-f", spec.name)  # stale stopped container with the same name
+    if spec.prepare:
+        spec.prepare()
     if spec.max_map_count:
         ensure_max_map_count(spec.max_map_count)
     cmd = ["run", "-d", "--name", spec.name]
@@ -218,7 +221,7 @@ def arcadedb_native_image():
     return os.environ.get("ARCADEDB_NATIVE_IMAGE", ARCADEDB_NATIVE_IMAGE_DEFAULT)
 
 
-ORIENTDB_IMAGE_DEFAULT = "orientdb:3.2.59"                      # newest release (2026-12-14); the official image runs Java 8
+ORIENTDB_IMAGE_DEFAULT = "orientdb:3.2.59"                      # newest release (2026-12-14); the official image ships Temurin 8, the benchmark runs it on Temurin 21 (see ensure_temurin21)
 YOUTRACKDB_IMAGE_DEFAULT = "youtrackdb/youtrackdb-server:0.5.0-beta-2026-12-05"   # newest beta tag; Temurin 21
 
 
@@ -233,13 +236,59 @@ def youtrackdb_image():
     return os.environ.get("YOUTRACKDB_IMAGE", YOUTRACKDB_IMAGE_DEFAULT)
 
 
-def _orient_run_args():
+# OrientDB 3.2.59 is distributed on Java 8, but it runs on a current JVM, and the comparison with YouTrackDB (Temurin 21) is only about the
+# engines when both run on the same JVM. So by default the OrientDB runner uses the Temurin 21 JDK of the YouTrackDB image, copied once
+# into the benchmark cache and mounted read-only into the OrientDB container (same distribution, same build, same glibc: both images are
+# Ubuntu aarch64). ORIENTDB_JVM=image runs it on the image's own Java 8 (the first measurement, 2026-12-19, kept for reference).
+TEMURIN21_MOUNT = "/jdk21"
+
+
+def orientdb_on_temurin21():
+    return os.environ.get("ORIENTDB_JVM", "temurin21") != "image"
+
+
+def temurin21_dir():
+    return bench_state.state_path("jdk", "temurin21")
+
+
+def ensure_temurin21(log=print):
+    """Copy /opt/java/openjdk out of the YouTrackDB image (once). Returns the host directory."""
+    d = temurin21_dir()
+    if os.path.exists(os.path.join(d, "bin", "java")):
+        return d
+    image = youtrackdb_image()
+    image_id(image)                      # pulls it when missing
+    tmp = "ytdb-jdk-extract"
+    _docker("rm", "-f", tmp)
+    log(f"  Copying the Temurin 21 JDK of {image} to {d} (once)")
+    try:
+        _docker("create", "--name", tmp, image, check=True)
+        os.makedirs(os.path.dirname(d), exist_ok=True)
+        r = _docker("cp", f"{tmp}:/opt/java/openjdk", d, timeout=900)
+        if r.returncode != 0 or not os.path.exists(os.path.join(d, "bin", "java")):
+            raise RuntimeError(f"could not copy the JDK out of {image}: {r.stderr.strip()[:300]}")
+    finally:
+        _docker("rm", "-f", tmp)
+    return d
+
+
+def _orient_run_args(jdk=False):
     """OrientDB and YouTrackDB are driven embedded (see orient/ and shared/orient_family.py): the container is only the
     engine's own image, kept idle, with the persistent data directory, the datasets and the runner sources mounted. The
     runner is started in it with `docker exec`, so it runs on the same JVM and jars as the server of that image and the
     memory sampler sees it as the container's working set."""
     root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-    return ["--entrypoint", "sleep", "-v", f"{root}/datasets:/datasets:ro", "-v", f"{root}/orient:/orient:ro"]
+    args = ["--entrypoint", "sleep", "-v", f"{root}/datasets:/datasets:ro", "-v", f"{root}/orient:/orient:ro"]
+    if jdk:        # the JDK of the YouTrackDB image (see ensure_temurin21), mounted where the runner looks for it
+        args += ["-v", f"{temurin21_dir()}:{TEMURIN21_MOUNT}:ro"]
+    return args
+
+
+def _orient_spec(name, image, jdk=False):
+    """Idle container of an OrientDB-family image, the runner is `docker exec`ed in it (see shared/orient_family.py).
+    PID 1 is `sleep` (it ignores SIGTERM), the runner's JVMs have exited and the data is on disk, so the stop is short."""
+    return Spec(name, image, [], {}, [("data", "/data")], args=["infinity"], run_args=_orient_run_args(jdk=jdk),
+                ready_timeout=30, stop_timeout=5, prepare=ensure_temurin21 if jdk else None)
 
 
 def _specs():
@@ -284,12 +333,10 @@ def _specs():
             "falkordb-lsqb", falkor_image, ["6379:6379"], {},
             [("data", "/var/lib/falkordb/data")], ready_port=6379, settle=5,
             ready_timeout=1800, ready_probe=redis_ready),
-        ("lsqb", "orientdb"): Spec(
-            "orientdb-lsqb", orientdb_image(), [], {}, [("data", "/data")], args=["infinity"],
-            run_args=_orient_run_args(), ready_timeout=30, stop_timeout=5),   # PID 1 is `sleep` (ignores SIGTERM); the runner's JVMs have exited and the data is on disk
-        ("lsqb", "youtrackdb"): Spec(
-            "youtrackdb-lsqb", youtrackdb_image(), [], {}, [("data", "/data")], args=["infinity"],
-            run_args=_orient_run_args(), ready_timeout=30, stop_timeout=5),
+        ("lsqb", "orientdb"): _orient_spec("orientdb-lsqb", orientdb_image(), jdk=orientdb_on_temurin21()),
+        ("lsqb", "youtrackdb"): _orient_spec("youtrackdb-lsqb", youtrackdb_image()),
+        ("graphalytics", "orientdb"): _orient_spec("orientdb-graphalytics", orientdb_image(), jdk=orientdb_on_temurin21()),
+        ("graphalytics", "youtrackdb"): _orient_spec("youtrackdb-graphalytics", youtrackdb_image()),
         ("lsqb", "arcadedb"): Spec(
             "arcadedb-lsqb", arcade_image, ["2480:2480"],
             {"JAVA_OPTS": "-Darcadedb.server.rootPassword=benchmark "

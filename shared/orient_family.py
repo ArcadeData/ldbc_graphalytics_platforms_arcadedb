@@ -3,8 +3,9 @@
 Both engines run the SAME Java code, orient/OrientFamilyLsqb.java, against a thin per-engine adapter (SqlEngine). Everything
 the benchmark does (schema, load statements, the nine queries, warm-up, median, time limit) is plain SQL and shared, so a
 difference between the two is a difference of the engines. The runner is started with `docker exec` in the engine's own image
-(same JVM and jars as that image's server: OrientDB 3.2 on Java 8, YouTrackDB on Temurin 21), with the persistent data
-directory, the datasets and the runner sources mounted (bench_containers._orient_run_args).
+(same jars as that image's server), with the persistent data directory, the datasets and the runner sources mounted
+(bench_containers._orient_run_args). Both run on the same JVM, the Temurin 21 of the YouTrackDB image: OrientDB's image ships
+Java 8, so its container gets that JDK mounted (bench_containers.ensure_temurin21); ORIENTDB_JVM=image uses Java 8 instead.
 
 Why embedded and not through the servers: YouTrackDB's server is a Gremlin Server (WebSocket, Java driver, no HTTP SQL endpoint,
 no release jars on Maven Central), so there is no common wire protocol with OrientDB's HTTP API. Embedded is the one mode both
@@ -35,21 +36,35 @@ YTDB_JVM = ["--add-opens", "jdk.unsupported/sun.misc=ALL-UNNAMED",
             "--enable-native-access=ALL-UNNAMED"]
 
 ENGINES = {
+    # "jdk": directory of the JDK inside the container, None = the image's own `java` and `javac`
     "orientdb": {"label": "OrientDB", "adapter": "OrientDbEngine", "lib": "/orientdb/lib", "jvm": [],
-                 "image": bench_containers.orientdb_image},
+                 "image": bench_containers.orientdb_image,
+                 "jdk": lambda: bench_containers.TEMURIN21_MOUNT if bench_containers.orientdb_on_temurin21() else None},
     "youtrackdb": {"label": "YouTrackDB", "adapter": "YouTrackDbEngine", "lib": "/opt/ytdb-server/lib", "jvm": YTDB_JVM,
-                   "image": bench_containers.youtrackdb_image},
+                   "image": bench_containers.youtrackdb_image, "jdk": lambda: None},
 }
+
+
+def _tool(cfg, name):
+    jdk = cfg["jdk"]()
+    return f"{jdk}/bin/{name}" if jdk else name
 
 # engine logging that carries no information for the benchmark log (two lines per record, repeated while a query runs)
 _NOISE = re.compile(r"^(\w{3} \d{1,2}, \d{4} .*(LogManager|log)$|INFO: .*|"
                     r"WARNING: You are running under the \"root\".*|WARNING: IMPORTANT! Using default password.*|"
+                    r"WARNING: Error detecting block size ignoring|"
                     r".*Long-running transaction detected.*|SEVERE: CRITICAL: Transaction in storage.*)$")
 
 LOAD_RE = re.compile(r"^\s*Load time: ([\d.]+)s")
 TIME_RE = re.compile(r"^\s*Q(\d) time: ([\d.]+)s\s+\(count=(\d+)\)")
 TIMEOUT_RE = re.compile(r"^\s*Q(\d) timeout after")
 FAILED_RE = re.compile(r"^\s*Q(\d) failed")
+# Graphalytics BFS (orient/OrientFamilyBfs.java): "  BFS time: 0.1234s  (n=633432, agg=7)" = reached vertices incl. the source, max distance
+BFS_RE = re.compile(r"^\s*BFS time: ([\d.]+)s\s+\(n=(\d+), agg=(\d+)\)")
+BFS_TIMEOUT_RE = re.compile(r"^\s*BFS timeout after")
+BFS_FAILED_RE = re.compile(r"^\s*BFS failed")
+TRAVERSE_RE = re.compile(r"^\s*TRAVERSE: (supported|not supported)(?: \((.*)\))?")
+DUMP_FILE = "/data/dump/BFS.out"       # inside the container (the persistent /data mount)
 
 
 def _exec(container, args, env=None, on_line=None):
@@ -72,19 +87,19 @@ def _exec(container, args, env=None, on_line=None):
 
 
 def _compile(container, cfg):
-    sh = (f"rm -rf {CLASSES} && mkdir -p {CLASSES} && javac -nowarn -cp '{cfg['lib']}/*' -d {CLASSES} "
-          f"/orient/SqlEngine.java /orient/{cfg['adapter']}.java /orient/OrientFamilyLsqb.java")
+    sh = (f"rm -rf {CLASSES} && mkdir -p {CLASSES} && {_tool(cfg, 'javac')} -nowarn -cp '{cfg['lib']}/*' -d {CLASSES} "
+          f"/orient/SqlEngine.java /orient/{cfg['adapter']}.java /orient/OrientFamilyLsqb.java /orient/OrientFamilyBfs.java")
     rc, lines = _exec(container, ["sh", "-c", sh])
     if rc != 0:
         raise RuntimeError(f"javac failed in {container}: {' '.join(lines)[:300]}")
 
 
-def _java(cfg, dataset_dir, **props):
-    args = ["java", f"-Xms{bench_containers.HEAP}", f"-Xmx{bench_containers.HEAP}", *cfg["jvm"],
+def _java(cfg, dataset_dir, runner="OrientFamilyLsqb", **props):
+    args = [_tool(cfg, "java"), f"-Xms{bench_containers.HEAP}", f"-Xmx{bench_containers.HEAP}", *cfg["jvm"],
             "-cp", f"{CLASSES}:{cfg['lib']}/*",
             f"-Dengine.class={cfg['adapter']}", "-Ddb.path=/data/db", f"-Ddata.dir=/datasets/{dataset_dir}"]
     args += [f"-D{k.replace('_', '.')}={v}" for k, v in props.items() if v is not None]
-    return args + ["OrientFamilyLsqb"]
+    return args + [runner]
 
 
 def _lsqb_env():
@@ -103,29 +118,39 @@ def _partial_done(key, value, t0, t1):
     bench_common._flush_partial(bench_common._PARTIAL)
 
 
-def run_lsqb(key, dataset_dir):
-    """Load (once, the data persists) and run the nine LSQB queries of one engine. Returns the result dict of a driver."""
+def _in_container(suite, key, fn):
+    """Run fn(cfg, spec) with the engine's idle container up. Under the orchestrator it already is; with --no-isolate this starts
+    it and stops it afterwards."""
     cfg = ENGINES[key]
-    spec = bench_containers.spec_for("lsqb", key)
+    spec = bench_containers.spec_for(suite, key)
     started_here = False
-    if not bench_containers.container_running(spec.name):     # --no-isolate: the orchestrator did not start it
-        bench_containers.ensure_running("lsqb", key, spec)
+    if not bench_containers.container_running(spec.name):
+        bench_containers.ensure_running(suite, key, spec)
         started_here = True
     try:
-        return _run_lsqb(key, cfg, spec, dataset_dir)
+        return fn(cfg, spec)
     finally:
         if started_here:
             bench_containers.stop(spec)
 
 
-def _run_lsqb(key, cfg, spec, dataset_dir):
-    container = spec.name
-    results = {}
+def _image_info(cfg, results):
     image = cfg["image"]()
     out = subprocess.run(["docker", "image", "inspect", image, "--format", "{{.Id}} {{.Created}}"], capture_output=True, text=True)
     info = out.stdout.strip().replace("sha256:", "")[:90] if out.returncode == 0 else "unknown"
     print(f"  [image] {image} -> {info}", flush=True)
-    results["_image"] = {"name": image, "id_created": info}
+    results["_image"] = {"name": image, "id_created": info, "jvm": cfg["jdk"]() or "the image's own java"}
+
+
+def run_lsqb(key, dataset_dir):
+    """Load (once, the data persists) and run the nine LSQB queries of one engine. Returns the result dict of a driver."""
+    return _in_container("lsqb", key, lambda cfg, spec: _run_lsqb(key, cfg, spec, dataset_dir))
+
+
+def _run_lsqb(key, cfg, spec, dataset_dir):
+    container = spec.name
+    results = {}
+    _image_info(cfg, results)
     if not os.path.isdir(os.path.join(os.path.dirname(ORIENT_DIR), "datasets", dataset_dir)):
         return {"error": f"Dataset not found: datasets/{dataset_dir}"}
 
@@ -180,3 +205,132 @@ def _run_lsqb(key, cfg, spec, dataset_dir):
         results[qid] = value
         _partial_done(qid, value, t0, time.time())
     return results
+
+
+# ------------------------------------------------------------------ Graphalytics (BFS only)
+
+NOT_IMPLEMENTED = {      # algorithm -> the metric name of the suite; neither engine has these procedures
+    "PageRank": "no built-in PageRank (neither OrientDB nor YouTrackDB has graph algorithms; SQL has only TRAVERSE)",
+    "WCC": "no built-in connected components",
+    "LCC": "no built-in local clustering coefficient",
+    "SSSP": "no built-in weighted shortest path (SQL shortestPath is hop count only)",
+    "CDLP": "no built-in label propagation",
+}
+
+
+def run_graphalytics(key, dataset, source=6):
+    """Load the Graphalytics graph (once, the data persists) and run BFS, the only algorithm either engine can express (SQL
+    TRAVERSE); the other five are N/A. The timed call is compute only (reached vertices, max distance, compared with the
+    reference output by bench_common.check_summary); the full output is exported untimed for scripts/validate_outputs.py."""
+    return _in_container(bench_common.graphalytics_suite(), key,
+                         lambda cfg, spec: _run_graphalytics(key, cfg, spec, dataset, source))
+
+
+def _run_graphalytics(key, cfg, spec, dataset, source):
+    container = spec.name
+    results = {}
+    _image_info(cfg, results)
+    if not os.path.isdir(os.path.join(os.path.dirname(ORIENT_DIR), "datasets", dataset)):
+        return {"error": f"Dataset not found: datasets/{dataset}"}
+    vendor_label = cfg["label"]
+    output = "count" if bench_common.compute_only() else "full"
+    common = {"dataset": dataset, "source": source}
+
+    _compile(container, cfg)
+
+    # ---- does the engine's SQL have TRAVERSE at all? (YouTrackDB 0.5.0-beta does not: nothing to load or time then)
+    probe = {}
+
+    def on_probe(line):
+        m = TRAVERSE_RE.match(line)
+        if m:
+            probe["supported"], probe["why"] = m.group(1) == "supported", m.group(2)
+
+    _exec(container, _java(cfg, dataset, runner="OrientFamilyBfs", phase="probe", **common), on_line=on_probe)
+    if not probe.get("supported"):
+        why = probe.get("why") or "the probe gave no answer"
+        print(f"  {vendor_label}: no TRAVERSE statement in its SQL ({why}); a server-side BFS cannot be written "
+              f"(its MATCH ... while: reports depths that differ from the BFS distances), so every algorithm is N/A and nothing is loaded",
+              flush=True)
+        for name in ("BFS", *NOT_IMPLEMENTED):
+            results[bench_common._metric_key(name)] = "N/A"
+        results["_na_reason"] = f"no TRAVERSE statement in the SQL ({why})"
+        return results
+
+    # ---- load (the runner decides from its load marker; the Python side only records the time of a load that happened)
+    state = {"load": None}
+
+    def on_load(line):
+        m = LOAD_RE.match(line)
+        if m:
+            state["load"] = float(m.group(1))
+
+    t0 = time.time()
+    _partial_start("load")
+    rc, lines = _exec(container, _java(cfg, dataset, runner="OrientFamilyBfs", phase="load",
+                                       reset="true" if bench_common.RESET else None, **common), on_line=on_load)
+    if rc != 0:
+        return {"error": f"load failed (exit code {rc}): {' | '.join(lines[-3:])[:300]}"}
+    if state["load"] is not None:
+        results["load"] = state["load"]
+        _partial_done("load", state["load"], t0, time.time())
+    else:
+        bench_common._PARTIAL["inflight"] = None
+
+    # ---- the five algorithms neither engine has
+    for name, why in NOT_IMPLEMENTED.items():
+        def _na(why=why):
+            raise NotImplementedError(why)
+        elapsed, _ = bench_common.run_timed(name, _na)
+        results[bench_common._metric_key(name)] = elapsed
+
+    # ---- BFS: warm-up + median in one JVM (the warm-up is the first call of that JVM), skipped for a validation-only run
+    if not bench_common.dump_only():
+        found = {}
+
+        def on_bfs(line):
+            m = BFS_RE.match(line)
+            if m:
+                found["time"], found["n"], found["agg"] = float(m.group(1)), int(m.group(2)), int(m.group(3))
+            elif BFS_TIMEOUT_RE.match(line):
+                found["timeout"] = True
+
+        t0 = time.time()
+        _partial_start("bfs")
+        rc, lines = _exec(container, _java(cfg, dataset, runner="OrientFamilyBfs", phase="bfs", output=output,
+                                           query_timeout_ms=bench_common.QUERY_TIMEOUT * 1000, **common),
+                          env=_graphalytics_env(), on_line=on_bfs)
+        if "time" in found:
+            value = found["time"]
+        elif found.get("timeout"):
+            value = "timeout"
+        else:
+            value = "N/A"
+            print(f"  BFS: no result (exit code {rc})", flush=True)
+        results["bfs"] = value
+        _partial_done("bfs", value, t0, time.time())
+        if isinstance(value, float):
+            # embedded engine: the timed call is the engine's own time, there is no client round trip to subtract
+            bench_common.report_server_time(key, "BFS", value)
+            bench_common.check_summary(key, "BFS", found["n"], found["agg"])   # n counts the source (distance 0), like the reference
+
+    # ---- untimed export of the full output of the same traversal, for the official validation
+    if bench_common.dump_enabled():
+        rc, lines = _exec(container, _java(cfg, dataset, runner="OrientFamilyBfs", phase="dump", dump_file=DUMP_FILE,
+                                           query_timeout_ms=bench_common.QUERY_TIMEOUT * 1000, **common))
+        target = os.path.join(bench_common.dump_dir(), f"{key}-BFS.out")
+        if rc == 0:
+            os.makedirs(bench_common.dump_dir(), exist_ok=True)
+            cp = subprocess.run(["docker", "cp", f"{container}:{DUMP_FILE}", target], capture_output=True, text=True)
+            print(f"  [dump] BFS -> {target}" if cp.returncode == 0 else f"  [dump] BFS copy failed: {cp.stderr.strip()[:200]}", flush=True)
+        else:
+            print(f"  [dump] BFS export failed (exit code {rc}): {' | '.join(lines[-2:])[:200]}", flush=True)
+
+    results["_summary"] = dict(bench_common.SUMMARY_CHECKS)
+    results["_server_time"] = dict(bench_common.SERVER_TIMES)
+    results["_output"] = bench_common.OUTPUT_MODE
+    return results
+
+
+def _graphalytics_env():
+    return {k: os.environ[k] for k in ("GRAPHALYTICS_WARMUP", "GRAPHALYTICS_REPS") if os.environ.get(k)}

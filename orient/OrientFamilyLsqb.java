@@ -109,7 +109,7 @@ public final class OrientFamilyLsqb {
 
     private static long lastProgress;
 
-    private static void out(String s) {
+    static void out(String s) {
         System.out.println(s);
         System.out.flush();
     }
@@ -354,8 +354,7 @@ public final class OrientFamilyLsqb {
         } catch (Throwable t) {
             double secs = lastCallSeconds();
             String msg = String.valueOf(t.getMessage());
-            boolean timeout = msg.toLowerCase(Locale.ROOT).contains("timeout") || t.getClass().getSimpleName().toLowerCase(Locale.ROOT).contains("timeout");
-            if (timeout) {
+            if (isTimeout(t)) {
                 // secs is the call that hit the limit; when the warm-up call had finished within the limit, say so (a query at the edge)
                 out(String.format(Locale.ROOT, "  Q%d timeout after %.1fs (limit %ds%s)", q, secs, timeoutMs / 1000,
                         warmup >= 0 ? String.format(Locale.ROOT, "; the warm-up call finished in %.1fs, the timed run did not", warmup) : ""));
@@ -391,7 +390,7 @@ public final class OrientFamilyLsqb {
      * cannot be interrupted. So when the call is still running a few seconds after the limit, the watchdog reports the
      * timeout and halts the JVM; the orchestrator runs every query in its own JVM, so nothing else is lost.
      */
-    private static List<Map<String, Object>> guarded(final String label, final long timeoutMs, SqlEngine e, String sql) throws Exception {
+    static List<Map<String, Object>> guarded(final String label, final long timeoutMs, SqlEngine e, String sql) throws Exception {
         final long begin = System.nanoTime();
         final java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean(false);
         Thread watchdog = new Thread(new Runnable() {
@@ -428,20 +427,32 @@ public final class OrientFamilyLsqb {
         }
     }
 
-    // ------------------------------------------------------------------ helpers
+    // ------------------------------------------------------------------ helpers (package visible: OrientFamilyBfs shares them)
 
-    private static String require(String key) {
+    /** A timeout is reported by the engine or by this runner, never inferred from the SQL text an error message quotes. */
+    static boolean isTimeout(Throwable t) {
+        for (Throwable c = t; c != null; c = c.getCause()) {
+            String msg = String.valueOf(c.getMessage());
+            int nl = msg.indexOf('\n');
+            String first = (nl > 0 ? msg.substring(0, nl) : msg).toLowerCase(Locale.ROOT);
+            if (first.contains("timeout") || first.contains("timed out") || c.getClass().getSimpleName().toLowerCase(Locale.ROOT).contains("timeout")) return true;
+            if (c.getCause() == c) break;
+        }
+        return false;
+    }
+
+    static String require(String key) {
         String v = System.getProperty(key);
         if (v == null || v.isEmpty()) throw new IllegalArgumentException("missing -D" + key);
         return v;
     }
 
-    private static String env(String key, String dflt) {
+    static String env(String key, String dflt) {
         String v = System.getenv(key);
         return v == null || v.isEmpty() ? dflt : v;
     }
 
-    private static void deleteRecursively(File f) throws IOException {
+    static void deleteRecursively(File f) throws IOException {
         if (!f.exists()) return;
         File[] children = f.listFiles();
         if (children != null) for (File c : children) deleteRecursively(c);

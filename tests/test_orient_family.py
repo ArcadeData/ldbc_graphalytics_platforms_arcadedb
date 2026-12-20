@@ -42,6 +42,7 @@ class RunnerOutputTests(unittest.TestCase):
         self.assertTrue(of._NOISE.match("INFO: WAL maximum segment size is set to 6,144 MB"))
         self.assertTrue(of._NOISE.match("Dec 19, 2026 8:19:36 PM com.jetbrains.youtrackdb.internal.common.log.SLF4JLogManager log"))
         self.assertTrue(of._NOISE.match("WARNING: Long-running transaction detected in storage 'lsqb': thread='main'"))
+        self.assertTrue(of._NOISE.match("WARNING: Error detecting block size ignoring"))
         self.assertFalse(of._NOISE.match("  Q4 time: 0.58s  (count=94748)"))
         self.assertFalse(of._NOISE.match("  Load time: 812.37s"))
 
@@ -58,6 +59,28 @@ class CommandTests(unittest.TestCase):
         self.assertIn("-Dengine.class=OrientDbEngine", cmd)
         self.assertIn("/orientdb/lib/*", cmd[cmd.index("-cp") + 1])
         self.assertEqual(cmd[-1], "OrientFamilyLsqb")
+
+    def test_orientdb_runs_on_the_temurin_21_of_the_youtrackdb_image_by_default(self):
+        os.environ.pop("ORIENTDB_JVM", None)
+        self.assertEqual(of._java(of.ENGINES["orientdb"], "d")[0], "/jdk21/bin/java")
+        self.assertEqual(of._tool(of.ENGINES["orientdb"], "javac"), "/jdk21/bin/javac")
+        run_args = bench_containers.spec_for("lsqb", "orientdb").run_args
+        self.assertIn(f"{bench_containers.temurin21_dir()}:/jdk21:ro", run_args)
+        self.assertIsNotNone(bench_containers.spec_for("lsqb", "orientdb").prepare)
+        # YouTrackDB uses its own image's java, nothing mounted
+        self.assertEqual(of._java(of.ENGINES["youtrackdb"], "d")[0], "java")
+        self.assertFalse([a for a in bench_containers.spec_for("lsqb", "youtrackdb").run_args if a.endswith(":/jdk21:ro")])
+
+    def test_orientdb_jvm_image_keeps_the_images_java_8(self):
+        os.environ["ORIENTDB_JVM"] = "image"
+        try:
+            self.assertEqual(of._java(of.ENGINES["orientdb"], "d")[0], "java")
+            self.assertEqual(of._tool(of.ENGINES["orientdb"], "javac"), "javac")
+            spec = bench_containers.spec_for("lsqb", "orientdb")
+            self.assertIsNone(spec.prepare)
+            self.assertFalse([a for a in spec.run_args if a.endswith(":/jdk21:ro")])
+        finally:
+            del os.environ["ORIENTDB_JVM"]
 
     def test_unset_properties_are_left_out(self):
         cmd = of._java(of.ENGINES["orientdb"], "d", phase="load", reset=None)
@@ -108,6 +131,145 @@ class RunnerSourcesTests(unittest.TestCase):
         src = read(os.path.join(of.ORIENT_DIR, "OrientFamilyLsqb.java"))
         for fragment in ('"  Q%d time: %.2fs  (count=%s)"', '"  Q%d timeout after', '"  Q%d failed', '"  Load time: %.2fs"'):
             self.assertIn(fragment, src)
+
+
+DATASETS = os.path.join(HERE, "..", "datasets", "datagen-7_5-fb")
+
+
+@unittest.skipUnless(os.path.exists(os.path.join(DATASETS, "datagen-7_5-fb-BFS")), "needs datasets/datagen-7_5-fb (reference BFS output)")
+class GraphalyticsBfsTests(unittest.TestCase):
+    """The Graphalytics (BFS only) driver against a fake runner: no Docker, no database. The reference summary is the official one."""
+
+    def setUp(self):
+        import tempfile
+        bench_common.SUMMARY_CHECKS.clear()
+        bench_common.SERVER_TIMES.clear()
+        self.dump_dir = tempfile.mkdtemp()
+        self.saved = {k: os.environ.get(k) for k in ("GRAPHALYTICS_DUMP_DIR", "GRAPHALYTICS_DUMP_ONLY")}
+        os.environ["GRAPHALYTICS_DUMP_DIR"] = self.dump_dir
+        os.environ.pop("GRAPHALYTICS_DUMP_ONLY", None)
+        self.calls, self.copies = [], []
+        self.patches = [(of, "_exec", of._exec), (of, "_compile", of._compile), (of, "_image_info", of._image_info),
+                        (of.subprocess, "run", of.subprocess.run)]
+        of._compile = lambda container, cfg: None
+        of._image_info = lambda cfg, results: None
+
+        class Done:
+            returncode, stderr = 0, ""
+
+        def fake_run(cmd, *a, **k):
+            self.copies.append(cmd)
+            return Done()
+        of.subprocess.run = fake_run
+
+    def tearDown(self):
+        for mod, name, orig in self.patches:
+            setattr(mod, name, orig)
+        for k, v in self.saved.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+
+    def fake_runner(self, bfs_line, probe_line="  TRAVERSE: supported"):
+        def fake_exec(container, args, env=None, on_line=None):
+            phase = next(a for a in args if a.startswith("-Dphase=")).split("=")[1]
+            self.calls.append(phase)
+            lines = {"probe": [probe_line], "load": ["  Load time: 12.50s"], "bfs": [bfs_line] if bfs_line else [],
+                     "dump": ["  [dump] BFS -> x"]}[phase]
+            for line in lines:
+                if on_line:
+                    on_line(line)
+            return 0, lines
+        of._exec = fake_exec
+
+    def run_driver(self):
+        spec = bench_containers.spec_for("graphalytics", "orientdb")
+        return of._run_graphalytics("orientdb", of.ENGINES["orientdb"], spec, "datagen-7_5-fb", 6)
+
+    def test_valid_bfs_is_reported_checked_and_dumped(self):
+        n, agg = bench_common.reference_summary("BFS")
+        self.fake_runner(f"  BFS time: 0.2500s  (n={n}, agg={int(agg)})")
+        r = self.run_driver()
+        self.assertEqual(self.calls, ["probe", "load", "bfs", "dump"])
+        self.assertEqual(r["load"], 12.5)
+        self.assertEqual(r["bfs"], 0.25)
+        for metric in ("pagerank", "wcc", "lcc", "sssp", "cdlp"):
+            self.assertEqual(r[metric], "N/A", metric)
+        self.assertEqual(r["_summary"]["BFS"], "ok")
+        self.assertEqual(r["_server_time"]["BFS"], 0.25)
+        self.assertEqual(self.copies[-1], ["docker", "cp", f"orientdb-graphalytics:{of.DUMP_FILE}", os.path.join(self.dump_dir, "orientdb-BFS.out")])
+
+    def test_wrong_summary_is_flagged_not_ranked_silently(self):
+        n, agg = bench_common.reference_summary("BFS")
+        self.fake_runner(f"  BFS time: 0.2500s  (n={n - 1}, agg={int(agg)})")
+        r = self.run_driver()
+        self.assertTrue(r["_summary"]["BFS"].startswith("MISMATCH"))
+
+    def test_timeout_is_a_timeout_and_has_no_summary(self):
+        self.fake_runner("  BFS timeout after 315.0s (limit 300s, engine did not stop: JVM halted)")
+        r = self.run_driver()
+        self.assertEqual(r["bfs"], "timeout")
+        self.assertNotIn("BFS", r["_summary"])
+
+    def test_no_result_line_is_na(self):
+        self.fake_runner("")
+        self.assertEqual(self.run_driver()["bfs"], "N/A")
+
+    def test_dump_only_skips_the_timed_run(self):
+        os.environ["GRAPHALYTICS_DUMP_ONLY"] = "1"
+        self.fake_runner("")
+        r = self.run_driver()
+        self.assertEqual(self.calls, ["probe", "load", "dump"])
+        self.assertNotIn("bfs", r)
+
+    def test_engine_without_traverse_is_na_everywhere_and_loads_nothing(self):
+        self.fake_runner("", probe_line="  TRAVERSE: not supported (CommandSQLParsingException: Error parsing query:)")
+        spec = bench_containers.spec_for("graphalytics", "youtrackdb")
+        r = of._run_graphalytics("youtrackdb", of.ENGINES["youtrackdb"], spec, "datagen-7_5-fb", 6)
+        self.assertEqual(self.calls, ["probe"])
+        for metric in ("bfs", "pagerank", "wcc", "lcc", "sssp", "cdlp"):
+            self.assertEqual(r[metric], "N/A", metric)
+        self.assertNotIn("load", r)
+        self.assertIn("no TRAVERSE", r["_na_reason"])
+
+
+class GraphalyticsRegistrationTests(unittest.TestCase):
+    def test_specs_for_both_suites_and_datasets(self):
+        for suite in ("graphalytics", "graphalytics-graph500-22-w"):
+            self.assertEqual(bench_containers.spec_for(suite, "orientdb").name, "orientdb-graphalytics")
+            self.assertEqual(bench_containers.spec_for(suite, "youtrackdb").name, "youtrackdb-graphalytics")
+
+    def test_bfs_output_lines(self):
+        m = of.BFS_RE.match("  BFS time: 0.1234s  (n=633432, agg=7)")
+        self.assertEqual((m.group(1), m.group(2), m.group(3)), ("0.1234", "633432", "7"))
+        self.assertTrue(of.BFS_TIMEOUT_RE.match("  BFS timeout after 300.1s (limit 300s; the warm-up call finished in 120.0s, the timed run did not)"))
+        self.assertTrue(of.BFS_FAILED_RE.match("  BFS failed (0.50s): syntax error"))
+        self.assertEqual(of.TRAVERSE_RE.match("  TRAVERSE: supported").group(1), "supported")
+        m = of.TRAVERSE_RE.match("  TRAVERSE: not supported (CommandSQLParsingException: Error parsing query:)")
+        self.assertEqual((m.group(1), m.group(2)), ("not supported", "CommandSQLParsingException: Error parsing query:"))
+
+    def test_java_sources_print_what_the_driver_parses(self):
+        src = read(os.path.join(of.ORIENT_DIR, "OrientFamilyBfs.java"))
+        for fragment in ('"  BFS time: %.4fs  (n=%d, agg=%d)"', '"  BFS timeout after', '"  BFS failed', '"  Load time: %.2fs"',
+                         "TRAVERSE both('Connects')", "STRATEGY BREADTH_FIRST"):
+            self.assertIn(fragment, src)
+
+    def test_runner_command_uses_the_bfs_main_class(self):
+        cmd = of._java(of.ENGINES["youtrackdb"], "datagen-7_5-fb", runner="OrientFamilyBfs", phase="bfs", dataset="datagen-7_5-fb", source=6)
+        self.assertEqual(cmd[-1], "OrientFamilyBfs")
+        self.assertIn("-Ddataset=datagen-7_5-fb", cmd)
+        self.assertIn("-Dsource=6", cmd)
+
+    def test_registered_but_not_in_the_default_vendors(self):
+        sys.path.insert(0, os.path.join(HERE, "..", "ldbc-native"))
+        try:
+            import systems
+        except ImportError as e:      # a vendor client library missing in this environment
+            self.skipTest(str(e))
+        self.assertIn("orientdb", systems.AVAILABLE_SYSTEMS)
+        self.assertIn("youtrackdb", systems.AVAILABLE_SYSTEMS)
+        self.assertLessEqual({"orientdb", "youtrackdb"}, systems.DEFAULT_EXCLUDE)
 
 
 if __name__ == "__main__":
