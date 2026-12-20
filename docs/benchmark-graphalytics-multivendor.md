@@ -88,6 +88,8 @@ The official-framework (Mode 1) numbers per ArcadeDB release, Mode 2 and LSQB (2
 | **ArangoDB** | 3.11.14 \* | Community | Apache 2.0 | Server (Docker, HTTP API) | Network + Docker | Graphalytics |
 | **FalkorDB** | 6.0.1 (Redis 8.10.2) | Open Source | Source Available | Server (Docker, Redis protocol) | Network + Docker | Graphalytics, LSQB |
 | **HugeGraph** | Vermeer latest | Open Source | Apache 2.0 | Server (Docker, HTTP API) | Network + Docker | Graphalytics |
+| **OrientDB** | 3.2.59 (Java 8) | Community | Apache 2.0 | Embedded runner in the engine's image (SQL `MATCH`, no Cypher) | None | LSQB (measured 2026-12-19) |
+| **YouTrackDB** | 0.5.0-beta-2026-12-05 (Temurin 21) | Open Source | Apache 2.0 | Embedded runner in the engine's image (SQL `MATCH`, no Cypher) | None | LSQB (measured 2026-12-19) |
 
 All systems are the newest available release as of 2026-10-03. Exceptions: DuckPGQ is pinned to DuckDB 1.5.0 because the `duckpgq` extension is not published for newer DuckDB releases; ArangoDB is pinned to 3.11.14 (see the \* note below); Kuzu 0.11.3 is the last release of an archived project and is kept for reference next to its active fork LadybugDB. ArcadeDB is tested **embedded** (in-process Java, zero overhead) and in **Docker** (queries over Bolt like Neo4j and Memgraph, the same network overhead as the other Docker systems; the numbers in the tables below were measured over the HTTP API, before the switch to Bolt, and are replaced when the benchmarks are re-run).
 

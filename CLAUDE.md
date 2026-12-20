@@ -93,7 +93,18 @@ python3 lsqb_benchmark.py --reset arcadedb   # force reload
 ```
 
 **Default vendors**: kuzu, ladybug, duckdb, neo4j, memgraph, postgresql, arcadedb
-**Excluded by default**: surrealdb, dgraph
+**Excluded by default**: surrealdb, dgraph, orientdb, youtrackdb (name them explicitly)
+
+`orientdb` (3.2.59, `orientdb:3.2.59`) and `youtrackdb` (JetBrains' fork of OrientDB, `youtrackdb/youtrackdb-server:0.5.0-beta-2026-12-05`) run **the same Java code**,
+`orient/OrientFamilyLsqb.java`, against a 20-line adapter per engine (`SqlEngine`), with SQL only (MATCH; no Cypher exists in either). The runner is started with
+`docker exec` in the engine's own image (OrientDB: Java 8, YouTrackDB: Temurin 21; both with `-Xms12g -Xmx12g`), embedded, because YouTrackDB's server is a Gremlin
+Server with no HTTP SQL endpoint and no release jars. Driver: `shared/orient_family.py`; details and findings: `docs/vendor-notes.md`.
+```bash
+cd lsqb
+python3 lsqb_benchmark.py orientdb youtrackdb --vendor-timeout 14400   # the first run loads for 10-13 minutes each
+```
+Every query runs in its own JVM with a watchdog (the engines' own `TIMEOUT` is not reliable, YouTrackDB ignores it in hash-join plans). The Java runner is also usable by
+hand for debugging: `-Dphase=sql -Dsql="stmt;;stmt"` runs ad-hoc statements.
 
 #### ArcadeDB Embedded (Mode 3)
 
@@ -114,6 +125,7 @@ MUST use **Eclipse Temurin 25** with `-XX:+UseCompactObjectHeaders`. **Never use
 Graal JIT was 2-4x slower and erratic on the vectorised OLAP paths) and no other JDK for published numbers.
 `shared/bench_java.py` finds Temurin 25 (`LDBC_JAVA_HOME`, `~/Library/Java/JavaVirtualMachines`, ...) and
 refuses anything else; `weekend.py` and `scripts/run_mode1.py` use it automatically, so no flags are needed.
+The rule is about ArcadeDB. Other vendors' engines run on the JVM their own image ships (OrientDB 3.2.59: Java 8; YouTrackDB: Temurin 21; Neo4j: its image); say which one in the results.
 When running by hand: `$TEMURIN_HOME/bin/java --add-modules jdk.incubator.vector -Xms12g -Xmx12g -XX:+UseCompactObjectHeaders ...`.
 Compact headers are OFF by default in Java 25 (`server.sh` only enables them when the JVM supports them), so the flag
 must be passed explicitly. Reference numbers for JDK 21 vs GraalVM 25 vs Temurin 25 are in
@@ -135,7 +147,7 @@ Every benchmark result must be checked for correctness, not only timed.
 
 ### JVM heap: 12GB for all Java-based systems
 
-All JVM-based systems (ArcadeDB, Neo4j) MUST use `-Xms12g -Xmx12g` (or equivalent Docker env vars). This ensures fair comparison — same heap budget for all vendors.
+All JVM-based systems (ArcadeDB, Neo4j, OrientDB, YouTrackDB) MUST use `-Xms12g -Xmx12g` (or equivalent Docker env vars). This ensures fair comparison — same heap budget for all vendors.
 
 - ArcadeDB Embedded: `java -Xms12g -Xmx12g ...`
 - ArcadeDB Docker: `-e ARCADEDB_OPTS_MEMORY="-Xms12g -Xmx12g"`
@@ -199,6 +211,11 @@ weekly run and flags anything more than 2x and 0.25 s slower (or newly invalid);
 - A container's port opens before the engine is ready: `shared/bench_containers.py` probes Memgraph (Bolt) and PostgreSQL at protocol level; add a `ready_probe` for any new slow-starting vendor.
 - Memgraph needs `vm.max_map_count >= 524288` in the Docker VM (applied automatically before each start); otherwise it drops the connection mid-run.
 - The datasets store each undirected edge once: drivers must compute on the undirected graph (reverse edge copies / symmetric tables) and time the same procedure call that is exported and validated, reduced to a summary row on the server (compute only, see `GRAPHALYTICS_OUTPUT` in `shared/bench_common.py`), and report the engine's own time of the algorithm (`bench_common.report_server_time` / `ServerTimer` / `measure_server_time`; the published tables show it, the wall-clock summary call is the client view). A new driver that returns a top-10, a bare count, or the full output in the timed call is a bug. FalkorDB needs `RESULTSET_SIZE -1` (default 10000 truncates outputs) and a long `stop_timeout` (the shutdown snapshot is large).
+- OrientDB 3.2.59 MATCH returns **wrong counts** (no error) when a comma-separated segment closes on an already bound alias (cycle form) or uses `NOT {...}`; the per-step
+  `where` also ignores `$matched` aliases on the last step. On a 20k-row subset: Q2 gave 1 (true 504), Q3 0 (6198), Q8 822 (40464), Q9 54 (8483369). The shared queries therefore bind
+  the entities in MATCH and put every closure and anti-pattern in the outer `WHERE` (`x IN y.both('KNOWS')`, `x NOT IN y.out('HAS_TAG')`, `a <> b`). A new MATCH formulation must be
+  checked against counts computed independently from the CSVs (the Python reference used for the subset is described in `docs/vendor-notes.md`) before it is timed.
+- YouTrackDB ignores `SELECT ... TIMEOUT` in hash-join MATCH plans, and neither engine's client can be interrupted: the runner's watchdog halts the JVM (hence one JVM per query).
 - Never run another vendor's container or an unrelated docker-compose stack during measurements (CPU/RAM contention and port clashes: 5433, 7687, 6379, 2480).
 
 ### Reporting a running queue: always use the queue picture
@@ -288,6 +305,7 @@ Each vendor benchmark MUST follow this lifecycle:
 | ArangoDB | `arangodb` | none |
 | FalkorDB | `falkordb` | `/tmp/falkordb_benchmark` |
 | HugeGraph | `vermeer-master`, `vermeer-worker` + network `hugegraph-net` | none |
+| OrientDB / YouTrackDB (LSQB) | `orientdb-lsqb` / `youtrackdb-lsqb` (idle container, the runner is `docker exec`ed) | none (data under `~/.cache/ldbc-graph-bench/data/lsqb-<vendor>-<image id>`) |
 
 ### Docker setup commands per vendor
 
@@ -402,5 +420,6 @@ After any benchmark run on a new ArcadeDB version (or a fix branch), update `Arc
 - `ldbc-native/systems/_common.py` — Dataset paths, constants
 - `scripts/native_vs_jvm.py` — ArcadeDB native image against a same-commit JVM image (paired runs, validated)
 - `lsqb/systems/__init__.py` — Available systems for Mode 3
+- `shared/orient_family.py`, `orient/` — OrientDB and YouTrackDB (one Java runner + one adapter per engine, SQL only)
 - `ldbc-native/ArcadeDBEmbeddedBenchmark.java` — Standalone embedded Mode 2
 - `lsqb/ArcadeDBEmbeddedLSQB.java` — Standalone embedded Mode 3

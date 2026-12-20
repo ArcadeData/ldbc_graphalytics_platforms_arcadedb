@@ -1,6 +1,6 @@
-# Vendor notes: SurrealDB, Dgraph, FalkorDB, TigerGraph
+# Vendor notes: SurrealDB, Dgraph, FalkorDB, OrientDB, YouTrackDB, TigerGraph
 
-Systems that need more than a table row: why SurrealDB and Dgraph are excluded from default runs, what Dgraph can still answer, what the harness has to handle for FalkorDB, and why TigerGraph is not benchmarked at all.
+Systems that need more than a table row: why SurrealDB and Dgraph are excluded from default runs, what Dgraph can still answer, what the harness has to handle for FalkorDB, how OrientDB and YouTrackDB are measured (and what OrientDB gets wrong), and why TigerGraph is not benchmarked at all.
 
 ## SurrealDB
 
@@ -138,6 +138,59 @@ python3 lsqb_benchmark.py falkordb
 
 *Tested with FalkorDB 6.0.1 on October 2026.*
 
+
+## OrientDB and YouTrackDB
+
+OrientDB 3.2.59 (`orientdb:3.2.59`, image of 2026-12-14) and YouTrackDB (JetBrains' fork of OrientDB, image `youtrackdb/youtrackdb-server:0.5.0-beta-2026-12-05`) are in the **LSQB** suite only and **excluded from default runs**: they answer 5 and 6 of the 9 queries inside the 5-minute limit and the first load takes 10-13 minutes. There is no Graphalytics driver: neither engine has PageRank, WCC, CDLP, LCC or SSSP procedures, so five of the six algorithms would be N/A (a BFS through `TRAVERSE` is possible and not written). Results and analysis: [benchmark-lsqb.md](benchmark-lsqb.md#orientdb-and-youtrackdb-lsqb).
+
+### How they are run
+
+- **One Java runner, a thin adapter per engine.** `orient/OrientFamilyLsqb.java` holds the schema, the loader and the nine queries; `orient/OrientDbEngine.java` and `orient/YouTrackDbEngine.java` implement `SqlEngine` (open, `command`, `query`, transactions) against OrientDB's `ODatabaseSession` and YouTrackDB's `YTDBGraphTraversalSource` (`yql`). The Python side is `shared/orient_family.py` with the thin modules `lsqb/systems/orientdb.py` and `youtrackdb.py`.
+- **Embedded, inside the engine's own image.** YouTrackDB's server is a Gremlin Server (WebSocket, GraphBinary) without an HTTP SQL endpoint, its driver is not in the image and only snapshot jars are published to Maven Central, so the only pinnable artifact is the Docker image. The runner is compiled and run with `docker exec` in an idle container of the image (OrientDB: Java 8, YouTrackDB: Temurin 21), with `-Xms12g -Xmx12g` and the library directory of the image on the class path (`/orientdb/lib`, `/opt/ytdb-server/lib`). YouTrackDB needs the `--add-opens` flags of its own start script.
+- **One JVM per query, watchdog.** `TIMEOUT` in the SQL is a request, not a guarantee: after the limit + 15 s a daemon thread prints the timeout and halts the JVM (`Runtime.halt`), and the orchestrator starts the next query in a fresh JVM. A heartbeat line every 60 s keeps the idle timeout of the harness from firing during a long query.
+- **Data** is kept under `~/.cache/ldbc-graph-bench/data/lsqb-<vendor>-<image id>/` and reloaded only with `--reset`, a new image or a changed dataset (an unfinished load is detected by a missing `lsqb.loaded` marker and wiped).
+- **Warm protocol, memory and validation** are the shared ones: first call untimed, median of 3 (one timed run when the warm-up takes longer than 30 s), container memory sampled once per second, every count compared with the official one.
+
+### What OrientDB 3.2.59 gets wrong
+
+`MATCH` returns wrong counts without any error when
+
+- a comma-separated segment closes on an alias that is already bound (the cycle form, `{as: a}.out(){as: b}, {as: b}.out(){as: a}`), or
+- the pattern contains `NOT {...}`, and the per-step `where` ignores `$matched` aliases on the last step.
+
+On a subset of the SNB data (the first 20,000 rows of every CSV; counts computed independently by `scripts/lsqb_subset_reference.py`):
+
+| Query | Reference | OrientDB, original form | OrientDB, outer-`WHERE` form |
+|---|---:|---:|---:|
+| Q2 | 504 | 1 | 504 |
+| Q3 | 6,198 | 0 | 6,198 |
+| Q8 | 40,464 | 822 | 40,464 |
+| Q9 | 8,483,369 | 54 | not finished in 100 s (YouTrackDB: 8,483,369 in 71 s) |
+
+The shared queries therefore bind the entities in `MATCH` and put every closure and anti-pattern in an outer `WHERE` (`p2 IN p1.both('KNOWS')`, `t1 NOT IN c.out('HAS_TAG')`, `p1 <> p3`). Any new formulation has to be checked against the subset reference on both engines before it is timed:
+
+```bash
+python3 scripts/lsqb_subset_reference.py --max-rows 20000      # nine reference counts from the CSVs
+# runner: -Dmax.rows=20000 loads the same subset, -Donly.queries=N runs one query
+```
+
+### Other findings
+
+- **Partial counts at the limit.** `TIMEOUT n` defaults to the `RETURN` strategy, which returns the rows found so far: YouTrackDB answered Q3, Q6 and Q9 with counts of 196,598, 655,161,498 and 20,442,952 after exactly 300 s (official 753,570, 1,668,134,320, 1,596,153,418). The validator caught it (a count that does not match is `invalid`, not ranked), the run was discarded and repeated with `TIMEOUT n EXCEPTION` plus a check in the runner that discards any answer that took the whole limit.
+- **YouTrackDB ignores `TIMEOUT` in some hash-join plans** (a Q3 formulation with a long cycle ran over 6 minutes under a 60 s limit on the 20k-row subset), and neither engine's client can be interrupted, hence the watchdog.
+- **Memory.** Both engines take their disk cache from the RAM of the Docker VM by default (18,215 MB and 17,703 MB), so the container footprint is above the 12 GB heap (OrientDB 10.4 GiB, YouTrackDB 14.9 GiB peak during the load, 9.5 GiB during the queries).
+- **Load.** `CREATE VERTEX` / `CREATE EDGE FROM (SELECT ... WHERE cid = :a) TO (...)`, 2000 statements per transaction, a unique index on the numeric id: 765 s for OrientDB, 606 s for YouTrackDB. No bulk importer was used.
+
+### How to run
+
+```bash
+cd lsqb
+python3 lsqb_benchmark.py orientdb youtrackdb --vendor-timeout 14400    # the first run loads; later runs reuse the data
+```
+
+By hand (debugging), the runner takes `-Dphase=sql -Dsql="stmt;;stmt"` for ad-hoc statements; `shared/orient_family.py` (`_compile`, `_java`) shows the exact compile and java command lines used inside the container.
+
+*Measured on 2026-12-19 on the MacBook Pro used for all tables (AC power), OrientDB 3.2.59 and YouTrackDB 0.5.0-beta-2026-12-05, one engine at a time.*
 
 ## TigerGraph
 

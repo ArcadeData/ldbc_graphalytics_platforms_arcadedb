@@ -90,7 +90,7 @@ Every number is a **warm** number (first call discarded, median of 3 timed runs)
 | Graphalytics, official framework (Mode 1) | ArcadeDB only, official LDBC harness, one graph load per algorithm | [docs/benchmark-graphalytics-official.md](docs/benchmark-graphalytics-official.md) |
 | Graphalytics, multi-vendor (Mode 2), `datagen-7_5-fb` | 6 algorithms, 10 systems, 633K vertices / 34M edges | [docs/benchmark-graphalytics-multivendor.md](docs/benchmark-graphalytics-multivendor.md) |
 | Graphalytics, multi-vendor, `graph500-22` | 5 algorithms, 10 systems, 2.4M vertices / 64M edges | [docs/benchmark-graphalytics-graph500-22.md](docs/benchmark-graphalytics-graph500-22.md) |
-| LSQB SF1 (Mode 3) | 9 subgraph pattern matching queries, 7+ systems | [docs/benchmark-lsqb.md](docs/benchmark-lsqb.md) |
+| LSQB SF1 (Mode 3) | 9 subgraph pattern matching queries, 10 systems | [docs/benchmark-lsqb.md](docs/benchmark-lsqb.md) |
 | ArcadeDB native image against the JVM Docker image | `arcadedata/arcadedb:latest-native` (GraalVM, no JVM) and a JVM image of the same engine commit on both Graphalytics graphs: compute equal to 1.6x slower, wall-clock slower, start-up 4.5x faster, 20-40% less peak memory | [docs/benchmark-arcadedb-native-image.md](docs/benchmark-arcadedb-native-image.md) |
 
 How ArcadeDB itself changes from release to release (official framework, Mode 2 and LSQB): [ArcadeDB-release-progress.md](ArcadeDB-release-progress.md).
@@ -149,13 +149,17 @@ Seconds; ArcadeDB embedded is shown with the Graph Analytical View (OLAP) and wi
 | PostgreSQL | 15.1 | 9.17 | 0.65 | 1.60 | 6.35 | 2.17 | 15.50 | 11.16 | 3.39 | 50.62 | 0.5 |
 | Memgraph | 222.2 | 58.06 | timeout | timeout | 4.30 | 3.54 | 121.15 | 4.92 | 3.02 | timeout | 3.1 |
 | FalkorDB | 659.3 | 36.43 | 53.78 | 4.59 | 3.53 | 3.93 | 40.93 | 47.96 | 4.90 | 225.22 | 2.4 |
+| OrientDB 3.2.59 † | 765.1 | timeout | 138.24 | timeout | 84.88 | 113.78 | timeout | 134.89 | 151.22 | timeout | 10.4 |
+| YouTrackDB 0.5.0-beta † | 606.4 | 265.35 | 27.22 | timeout | 20.31 | 22.45 | timeout | 38.98 | 32.77 | timeout | 14.9 |
+
+† Embedded, SQL `MATCH` (neither engine has Cypher), measured 2026-12-19 with the same method; every answered query matches the official count. Details: [docs/benchmark-lsqb.md](docs/benchmark-lsqb.md#orientdb-and-youtrackdb-lsqb).
 
 ## More
 
 - [docs/benchmark-graphalytics-official.md](docs/benchmark-graphalytics-official.md), [docs/benchmark-graphalytics-multivendor.md](docs/benchmark-graphalytics-multivendor.md), [docs/benchmark-graphalytics-graph500-22.md](docs/benchmark-graphalytics-graph500-22.md), [docs/benchmark-lsqb.md](docs/benchmark-lsqb.md), [docs/benchmark-arcadedb-native-image.md](docs/benchmark-arcadedb-native-image.md): one page per benchmark (how to run, method, full tables, notes).
-- [docs/vendor-notes.md](docs/vendor-notes.md): SurrealDB and Dgraph (excluded from default runs, see also [SURREALDB.md](SURREALDB.md)), FalkorDB, and TigerGraph (not benchmarked: its license forbids it).
+- [docs/vendor-notes.md](docs/vendor-notes.md): SurrealDB and Dgraph (excluded from default runs, see also [SURREALDB.md](SURREALDB.md)), FalkorDB, OrientDB and YouTrackDB (LSQB, SQL `MATCH`, excluded from default runs), and TigerGraph (not benchmarked: its license forbids it).
 - [docs/architecture.md](docs/architecture.md): file structure, the Graph Analytical View (CSR) engine, execution modes.
-- [ArcadeDB-release-progress.md](ArcadeDB-release-progress.md): ArcadeDB across releases. `results-*.md`: raw results and history of earlier runs (latest: [results-min-memory-11013-2026-10-30.md](results-min-memory-11013-2026-10-30.md), container RAM of ArcadeDB against Neo4j and Memgraph for the same workload after ArcadeDB #11013, with a chart; [results-min-memory-2026-10-30.md](results-min-memory-2026-10-30.md), the smallest heap / memory limit at which ArcadeDB, Neo4j and Memgraph run the suite, and [results-jvm-memory-2026-10-29.md](results-jvm-memory-2026-10-29.md), what ArcadeDB and Neo4j use under the fixed 12 GB heap). `CLAUDE.md`: benchmark rules for the harness.
+- [ArcadeDB-release-progress.md](ArcadeDB-release-progress.md): ArcadeDB across releases. `results-*.md`: raw results and history of earlier runs (latest: [results-lsqb-orientdb-youtrackdb-2026-12-19.md](results-lsqb-orientdb-youtrackdb-2026-12-19.md), OrientDB and YouTrackDB on LSQB SF1; earlier: [results-min-memory-11013-2026-10-30.md](results-min-memory-11013-2026-10-30.md), container RAM of ArcadeDB against Neo4j and Memgraph for the same workload after ArcadeDB #11013, with a chart; [results-min-memory-2026-10-30.md](results-min-memory-2026-10-30.md), the smallest heap / memory limit at which ArcadeDB, Neo4j and Memgraph run the suite, and [results-jvm-memory-2026-10-29.md](results-jvm-memory-2026-10-29.md), what ArcadeDB and Neo4j use under the fixed 12 GB heap). `CLAUDE.md`: benchmark rules for the harness.
 
 ## License
 

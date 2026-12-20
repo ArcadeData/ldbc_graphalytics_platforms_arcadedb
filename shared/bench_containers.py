@@ -218,6 +218,30 @@ def arcadedb_native_image():
     return os.environ.get("ARCADEDB_NATIVE_IMAGE", ARCADEDB_NATIVE_IMAGE_DEFAULT)
 
 
+ORIENTDB_IMAGE_DEFAULT = "orientdb:3.2.59"                      # newest release (2026-12-14); the official image runs Java 8
+YOUTRACKDB_IMAGE_DEFAULT = "youtrackdb/youtrackdb-server:0.5.0-beta-2026-12-05"   # newest beta tag; Temurin 21
+
+
+def orientdb_image():
+    """OrientDB 3.2.x, pinned. Override with ORIENTDB_IMAGE=<image>."""
+    return os.environ.get("ORIENTDB_IMAGE", ORIENTDB_IMAGE_DEFAULT)
+
+
+def youtrackdb_image():
+    """YouTrackDB (JetBrains' OrientDB fork), pinned to a dated beta tag because `latest` moves every week. Override with
+    YOUTRACKDB_IMAGE=<image>."""
+    return os.environ.get("YOUTRACKDB_IMAGE", YOUTRACKDB_IMAGE_DEFAULT)
+
+
+def _orient_run_args():
+    """OrientDB and YouTrackDB are driven embedded (see orient/ and shared/orient_family.py): the container is only the
+    engine's own image, kept idle, with the persistent data directory, the datasets and the runner sources mounted. The
+    runner is started in it with `docker exec`, so it runs on the same JVM and jars as the server of that image and the
+    memory sampler sees it as the container's working set."""
+    root = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+    return ["--entrypoint", "sleep", "-v", f"{root}/datasets:/datasets:ro", "-v", f"{root}/orient:/orient:ro"]
+
+
 def _specs():
     neo4j_image = os.environ.get("NEO4J_IMAGE", "neo4j:2026.09.0-community")
     memgraph_image = os.environ.get("MEMGRAPH_IMAGE", "memgraph/memgraph-mage:latest")
@@ -260,6 +284,12 @@ def _specs():
             "falkordb-lsqb", falkor_image, ["6379:6379"], {},
             [("data", "/var/lib/falkordb/data")], ready_port=6379, settle=5,
             ready_timeout=1800, ready_probe=redis_ready),
+        ("lsqb", "orientdb"): Spec(
+            "orientdb-lsqb", orientdb_image(), [], {}, [("data", "/data")], args=["infinity"],
+            run_args=_orient_run_args(), ready_timeout=30, stop_timeout=5),   # PID 1 is `sleep` (ignores SIGTERM); the runner's JVMs have exited and the data is on disk
+        ("lsqb", "youtrackdb"): Spec(
+            "youtrackdb-lsqb", youtrackdb_image(), [], {}, [("data", "/data")], args=["infinity"],
+            run_args=_orient_run_args(), ready_timeout=30, stop_timeout=5),
         ("lsqb", "arcadedb"): Spec(
             "arcadedb-lsqb", arcade_image, ["2480:2480"],
             {"JAVA_OPTS": "-Darcadedb.server.rootPassword=benchmark "

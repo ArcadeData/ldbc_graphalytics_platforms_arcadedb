@@ -15,6 +15,8 @@ from . import postgresql
 from . import surrealdb
 from . import dgraph
 from . import falkordb
+from . import orientdb
+from . import youtrackdb
 from . import _common
 
 AVAILABLE_SYSTEMS = {
@@ -28,9 +30,15 @@ AVAILABLE_SYSTEMS = {
     "surrealdb": ("SurrealDB", surrealdb.run_benchmark),
     "dgraph": ("Dgraph", dgraph.run_benchmark),
     "falkordb": ("FalkorDB", falkordb.run_benchmark),
+    "orientdb": ("OrientDB", orientdb.run_benchmark),            # embedded, SQL; same runner as youtrackdb
+    "youtrackdb": ("YouTrackDB", youtrackdb.run_benchmark),      # JetBrains' fork of OrientDB
 }
 
 # Systems excluded from default runs (must be explicitly named to run).
 # SurrealDB and Dgraph lack pattern matching / join semantics — all queries
 # return N/A. Still available via: python3 lsqb_benchmark.py surrealdb dgraph
 DEFAULT_EXCLUDE = {"surrealdb", "dgraph"}
+# OrientDB and YouTrackDB: SQL MATCH only, no count optimisation, so Q1, Q6 and Q9 (221M to 1.7G matches) are expected to hit
+# the 5 minute limit; the first run loads for 10-13 minutes (run it with --vendor-timeout 14400). Name them explicitly:
+# python3 lsqb_benchmark.py orientdb youtrackdb
+DEFAULT_EXCLUDE |= {"orientdb", "youtrackdb"}
