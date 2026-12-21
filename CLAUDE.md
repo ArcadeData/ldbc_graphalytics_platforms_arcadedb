@@ -62,8 +62,8 @@ python3 benchmark.py arcadedb kuzu      # specific vendors only
 python3 benchmark.py --reset neo4j      # force reload + run
 ```
 
-**Default vendors**: arcadedb, kuzu, ladybug, duckpgq, memgraph, neo4j, arangodb, falkordb, hugegraph
-**Excluded by default** (must name explicitly): surrealdb, dgraph, arcadedb-native, orientdb, youtrackdb
+**Default vendors**: arcadedb, kuzu, ladybug, duckpgq, memgraph, neo4j, arangodb, falkordb, hugegraph, orientdb, youtrackdb (the last two BFS only)
+**Excluded by default** (must name explicitly): surrealdb, dgraph, arcadedb-native (and orientdb, youtrackdb when `GRAPHALYTICS_DATASET=graph500-22*`: too slow there, decision 2026-12-20)
 
 `arcadedb-native` is the GraalVM native-image build of the ArcadeDB server (`arcadedata/arcadedb:latest-native`, override with `ARCADEDB_NATIVE_IMAGE`), driven by the same code as `arcadedb`
 (HTTP, OpenCypher, same validation). It is a variant of ArcadeDB, not another vendor. Compare it only with a JVM image built from the **same engine commit** (`ARCADEDB_IMAGE=<image>`; the native image is
@@ -105,8 +105,8 @@ python3 lsqb_benchmark.py kuzu duckdb        # specific vendors
 python3 lsqb_benchmark.py --reset arcadedb   # force reload
 ```
 
-**Default vendors**: kuzu, ladybug, duckdb, neo4j, memgraph, postgresql, arcadedb
-**Excluded by default**: surrealdb, dgraph, orientdb, youtrackdb (name them explicitly)
+**Default vendors**: kuzu, ladybug, duckdb, neo4j, memgraph, postgresql, arcadedb, orientdb, youtrackdb
+**Excluded by default**: surrealdb, dgraph (name them explicitly)
 
 `orientdb` (3.2.59, `orientdb:3.2.59`) and `youtrackdb` (JetBrains' fork of OrientDB, `youtrackdb/youtrackdb-server:0.5.0-beta-2026-12-05`) run **the same Java code**,
 `orient/OrientFamilyLsqb.java`, against a 20-line adapter per engine (`SqlEngine`), with SQL only (MATCH; no Cypher exists in either). The runner is started with

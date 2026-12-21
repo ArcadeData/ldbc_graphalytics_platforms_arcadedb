@@ -26,6 +26,7 @@ This replaces the cold, unvalidated single-run table of 2026-10-03 in [`results-
 - ‡ DuckPGQ's BFS ran for 20 minutes without finishing (DuckDB does not honour the in-process interrupt while its shortest-path operator runs); the run was ended by hand. The same happens on `datagen-7_5-fb`.
 - § Memgraph stores every edge in both directions (128M edge records): the load includes the one-off reverse-edge step (553 s). WCC and CDLP exceed the 31-32 GiB the engine may use in Docker's 32 GB; they fail inside the engine.
 - ¶ ArangoDB's container was killed by the out-of-memory limit (peak 30.6 GiB) during BFS, after PageRank (261.9 s, one timed run) and WCC (106.4 s, one timed run); CDLP hit the 5-minute limit and the AQL LCC query is rejected.
+- OrientDB and YouTrackDB are not run on `graph500-22` (decision 2026-12-20): on `datagen-7_5-fb`, with about half the edges, their BFS already takes minutes (OrientDB 253 s, YouTrackDB over the 5-minute limit) and each load takes 26 to 34 minutes, so on this graph they would take hours without a result worth comparing. The default vendors leave them out for this dataset; name them to run them anyway.
 
 Reproduce: `cd ldbc-native && GRAPHALYTICS_DATASET=graph500-22-w GRAPHALYTICS_SKIP=sssp python3 benchmark.py <vendor>` (add `GRAPHALYTICS_DUMP_DIR=<dir>` to export and validate the outputs, and `--vendor-timeout 5400` for the slow loaders); embedded ArcadeDB: `java ... -Dgraph=graph500-22-w -Dskip.sssp=true -Ddb.path=<dir> ArcadeDBEmbeddedBenchmark`. Docker Desktop needs 32 GB for the in-memory systems.
 

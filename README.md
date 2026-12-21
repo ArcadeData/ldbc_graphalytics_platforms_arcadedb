@@ -75,7 +75,7 @@ python3 weekend.py --jvm-flags "-XX:+UseCompactObjectHeaders"
 ```
 
 Runs every suite and vendor in sequence (ArcadeDB embedded Java benchmarks, the Graphalytics and LSQB
-multi-vendor suites, optionally Mode 1 with `--mode1-dist`) and writes a Markdown/JSON report to
+multi-vendor suites with OrientDB and YouTrackDB included (Graphalytics: BFS only), optionally Mode 1 with `--mode1-dist`) and writes a Markdown/JSON report to
 `weekly-results/<timestamp>/`. Each vendor runs in its own process group with a total-time and a no-output
 limit; a hung vendor gets SIGTERM, then SIGKILL, and the run continues. Loaded databases are kept under
 `~/.cache/ldbc-graph-bench` and reused, so only the first run (or `--reset`, a new image, a changed dataset)
@@ -137,6 +137,8 @@ Seconds, engine-reported compute time (same rule as above; ʷ = wall-clock, ◊ 
 
 OOM = out of memory (Docker Desktop's 32 GB). † remembered original load, ‡ DuckPGQ BFS does not finish (ended after 20 min), § Memgraph load includes the reverse-edge step, ¶ ArangoDB container ran out of memory, \*\* live heap after GC (process peak not measured): see the detailed page.
 
+OrientDB and YouTrackDB are not run on `graph500-22` (decision 2026-12-20): on `datagen-7_5-fb`, with about half the edges, their BFS already takes minutes (OrientDB 253 s, YouTrackDB over the 5-minute limit) and each load takes 26 to 34 minutes, so on this graph they would take hours without a result worth comparing. The default vendors leave them out for this dataset; name them to run them anyway.
+
 ### LSQB SF1 (3,947,829 vertices, 17,882,623 edges)
 
 Seconds; ArcadeDB embedded is shown with the Graph Analytical View (OLAP) and without it (OLTP); bold marks the fastest result per query. All counts match the official expected output. Queries, run commands and analysis: [detailed page](docs/benchmark-lsqb.md).
@@ -161,7 +163,7 @@ Seconds; ArcadeDB embedded is shown with the Graph Analytical View (OLAP) and wi
 ## More
 
 - [docs/benchmark-graphalytics-official.md](docs/benchmark-graphalytics-official.md), [docs/benchmark-graphalytics-multivendor.md](docs/benchmark-graphalytics-multivendor.md), [docs/benchmark-graphalytics-graph500-22.md](docs/benchmark-graphalytics-graph500-22.md), [docs/benchmark-lsqb.md](docs/benchmark-lsqb.md), [docs/benchmark-arcadedb-native-image.md](docs/benchmark-arcadedb-native-image.md): one page per benchmark (how to run, method, full tables, notes).
-- [docs/vendor-notes.md](docs/vendor-notes.md): SurrealDB and Dgraph (excluded from default runs, see also [SURREALDB.md](SURREALDB.md)), FalkorDB, OrientDB and YouTrackDB (LSQB, SQL `MATCH`, excluded from default runs), and TigerGraph (not benchmarked: its license forbids it).
+- [docs/vendor-notes.md](docs/vendor-notes.md): SurrealDB and Dgraph (excluded from default runs, see also [SURREALDB.md](SURREALDB.md)), FalkorDB, OrientDB and YouTrackDB (SQL `MATCH`, in the default runs and the weekly report), and TigerGraph (not benchmarked: its license forbids it).
 - [docs/architecture.md](docs/architecture.md): file structure, the Graph Analytical View (CSR) engine, execution modes.
 - [ArcadeDB-release-progress.md](ArcadeDB-release-progress.md): ArcadeDB across releases. `results-*.md`: raw results and history of earlier runs (latest: [results-lsqb-orientdb-youtrackdb-2026-12-19.md](results-lsqb-orientdb-youtrackdb-2026-12-19.md), [results-graphalytics-bfs-orientdb-youtrackdb-2026-12-20.md](results-graphalytics-bfs-orientdb-youtrackdb-2026-12-20.md), OrientDB and YouTrackDB on LSQB SF1 and on Graphalytics BFS; earlier: [results-min-memory-11013-2026-10-30.md](results-min-memory-11013-2026-10-30.md), container RAM of ArcadeDB against Neo4j and Memgraph for the same workload after ArcadeDB #11013, with a chart; [results-min-memory-2026-10-30.md](results-min-memory-2026-10-30.md), the smallest heap / memory limit at which ArcadeDB, Neo4j and Memgraph run the suite, and [results-jvm-memory-2026-10-29.md](results-jvm-memory-2026-10-29.md), what ArcadeDB and Neo4j use under the fixed 12 GB heap). `CLAUDE.md`: benchmark rules for the harness.
 

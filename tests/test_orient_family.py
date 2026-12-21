@@ -285,6 +285,38 @@ class GraphalyticsBfsTests(unittest.TestCase):
         self.assertIn("no TRAVERSE", r["_na_reason"])
 
 
+class DefaultVendorTests(unittest.TestCase):
+    """OrientDB and YouTrackDB are in the weekly report: default vendors of both suites, a longer total limit for their long first run."""
+
+    def test_both_suites_run_them_by_default(self):
+        root = os.path.dirname(of.ORIENT_DIR)
+        for rel in (("ldbc-native", "systems", "__init__.py"), ("lsqb", "systems", "__init__.py")):
+            src = read(os.path.join(root, *rel))
+            self.assertIn('"orientdb":', src)
+            self.assertIn('"youtrackdb":', src)
+        src = read(os.path.join(root, "weekend.py"))
+        self.assertIn('"orientdb", "youtrackdb"', src)       # the explicit Graphalytics vendor list of the weekly run
+        for name in ("orientdb-graphalytics", "youtrackdb-graphalytics", "orientdb-lsqb", "youtrackdb-lsqb"):
+            self.assertIn(f'"{name}"', src)                  # stray-container check of the preflight
+
+    def test_graph500_22_leaves_them_out_of_the_defaults(self):
+        import subprocess
+        code = "import sys; sys.path.insert(0, 'ldbc-native'); import systems; print(sorted(systems.DEFAULT_EXCLUDE & {'orientdb', 'youtrackdb'}))"
+        root = os.path.dirname(of.ORIENT_DIR)
+        for dataset, expected in (("datagen-7_5-fb", "[]"), ("graph500-22-w", "['orientdb', 'youtrackdb']")):
+            env = dict(os.environ, GRAPHALYTICS_DATASET=dataset)
+            r = subprocess.run([sys.executable, "-c", code], cwd=root, env=env, capture_output=True, text=True)
+            if r.returncode != 0:
+                self.skipTest(r.stderr.strip()[-200:])           # a vendor client library missing in this environment
+            self.assertEqual(r.stdout.strip(), expected, dataset)
+
+    def test_total_limit_has_a_floor_for_the_two_engines_only(self):
+        self.assertEqual(bench_common.vendor_total_timeout("orientdb", 3600), 7200)
+        self.assertEqual(bench_common.vendor_total_timeout("youtrackdb", 3600), 7200)
+        self.assertEqual(bench_common.vendor_total_timeout("youtrackdb", 14400), 14400)    # a longer request is kept
+        self.assertEqual(bench_common.vendor_total_timeout("kuzu", 3600), 3600)
+
+
 class GraphalyticsRegistrationTests(unittest.TestCase):
     def test_specs_for_both_suites_and_datasets(self):
         for suite in ("graphalytics", "graphalytics-graph500-22-w"):
@@ -312,7 +344,7 @@ class GraphalyticsRegistrationTests(unittest.TestCase):
         self.assertIn("-Ddataset=datagen-7_5-fb", cmd)
         self.assertIn("-Dsource=6", cmd)
 
-    def test_registered_but_not_in_the_default_vendors(self):
+    def test_registered_and_in_the_default_vendors(self):
         sys.path.insert(0, os.path.join(HERE, "..", "ldbc-native"))
         try:
             import systems
@@ -320,7 +352,7 @@ class GraphalyticsRegistrationTests(unittest.TestCase):
             self.skipTest(str(e))
         self.assertIn("orientdb", systems.AVAILABLE_SYSTEMS)
         self.assertIn("youtrackdb", systems.AVAILABLE_SYSTEMS)
-        self.assertLessEqual({"orientdb", "youtrackdb"}, systems.DEFAULT_EXCLUDE)
+        self.assertFalse({"orientdb", "youtrackdb"} & systems.DEFAULT_EXCLUDE)     # in the weekly report
 
 
 if __name__ == "__main__":

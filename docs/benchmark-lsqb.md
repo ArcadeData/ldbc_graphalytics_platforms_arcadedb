@@ -134,7 +134,7 @@ OrientDB 3.2.59 and YouTrackDB (JetBrains' fork of OrientDB, `0.5.0-beta-2026-12
 
 ```bash
 cd lsqb
-python3 lsqb_benchmark.py orientdb youtrackdb --vendor-timeout 14400     # excluded from the default vendors; the first run loads for ~10-13 minutes each
+python3 lsqb_benchmark.py orientdb youtrackdb --vendor-timeout 14400     # both are default vendors; the first run loads for ~10-13 minutes each
 ```
 
 | | OrientDB 3.2.59 | YouTrackDB 0.5.0-beta |

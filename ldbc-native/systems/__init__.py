@@ -42,5 +42,9 @@ GRAPHALYTICS_METRICS = ["load", "pagerank", "wcc", "lcc", "bfs", "sssp", "cdlp"]
 DEFAULT_EXCLUDE = {"surrealdb", "dgraph"}
 # arcadedb-native is a variant of ArcadeDB, not another vendor: name it explicitly (next to arcadedb) to compare the two builds.
 DEFAULT_EXCLUDE.add("arcadedb-native")
-# OrientDB and YouTrackDB have no graph algorithms except BFS (SQL TRAVERSE): five of six metrics are N/A. Name them explicitly.
-DEFAULT_EXCLUDE |= {"orientdb", "youtrackdb"}
+# OrientDB and YouTrackDB are default vendors (they are in the weekly report): BFS only, five of six metrics are N/A (no such procedures).
+# The first run loads the 34M edges through SQL (about 30 minutes each); with the data loaded they add about 25 minutes to a run.
+# Not on graph500-22 (64M edges): decision 2026-12-20, both are too slow there to give an interesting result; name them to run them anyway.
+import os as _os
+if _os.environ.get("GRAPHALYTICS_DATASET", "").startswith("graph500-22"):
+    DEFAULT_EXCLUDE |= {"orientdb", "youtrackdb"}

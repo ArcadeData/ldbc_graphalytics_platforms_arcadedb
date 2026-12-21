@@ -9,11 +9,11 @@ shared/
 ldbc-native/
   ArcadeDBEmbeddedBenchmark.java   # ArcadeDB Graphalytics benchmark (Java, embedded)
   ArcadeDBEmbeddedLoader.java      # ArcadeDB graph loader (Java, embedded)
-  benchmark.py                     # Kuzu, DuckPGQ, Memgraph, Neo4j, ArangoDB Graphalytics benchmarks (Python)
+  benchmark.py                     # Kuzu, DuckPGQ, Memgraph, Neo4j, ArangoDB, OrientDB, YouTrackDB Graphalytics benchmarks (Python)
 
 lsqb/
   ArcadeDBEmbeddedLSQB.java        # ArcadeDB LSQB benchmark (Java, embedded, Cypher)
-  lsqb_benchmark.py                # Kuzu, DuckDB, Neo4j, FalkorDB LSQB benchmarks (Python)
+  lsqb_benchmark.py                # Kuzu, DuckDB, Neo4j, FalkorDB, OrientDB, YouTrackDB LSQB benchmarks (Python)
   tools/                           # Debug/profiling helpers
 ```
 

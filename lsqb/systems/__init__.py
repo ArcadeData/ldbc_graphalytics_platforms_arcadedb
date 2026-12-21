@@ -38,7 +38,6 @@ AVAILABLE_SYSTEMS = {
 # SurrealDB and Dgraph lack pattern matching / join semantics — all queries
 # return N/A. Still available via: python3 lsqb_benchmark.py surrealdb dgraph
 DEFAULT_EXCLUDE = {"surrealdb", "dgraph"}
-# OrientDB and YouTrackDB: SQL MATCH only, no count optimisation, so Q1, Q6 and Q9 (221M to 1.7G matches) are expected to hit
-# the 5 minute limit; the first run loads for 10-13 minutes (run it with --vendor-timeout 14400). Name them explicitly:
-# python3 lsqb_benchmark.py orientdb youtrackdb
-DEFAULT_EXCLUDE |= {"orientdb", "youtrackdb"}
+# OrientDB and YouTrackDB are default vendors (they are in the weekly report): SQL MATCH only, no count optimisation, so Q1, Q6 and Q9
+# (221M to 1.7G matches) are expected to hit the 5 minute limit; the first run loads for 10-13 minutes (the weekly run uses
+# --vendor-timeout 14400 for the first load) and with the data loaded each adds 30-40 minutes to a run.

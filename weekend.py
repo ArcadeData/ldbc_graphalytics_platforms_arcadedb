@@ -54,7 +54,8 @@ STEPS = ["preflight", "java-m2", "java-lsqb", "bulk-update", "py-m2", "py-lsqb",
 M2_KEYS = ["LOAD", "PR", "WCC", "BFS", "LCC", "SSSP", "CDLP"]
 LSQB_KEYS = ["LOAD"] + [f"Q{i}" for i in range(1, 10)]
 STRAY = ["arcadedb", "arcadedb-native", "arcadedb-lsqb", "neo4j-gds", "neo4j-lsqb", "memgraph", "memgraph-lsqb",
-         "arangodb", "falkordb", "falkordb-lsqb", "postgres-lsqb", "vermeer-master", "vermeer-worker"]
+         "arangodb", "falkordb", "falkordb-lsqb", "postgres-lsqb", "vermeer-master", "vermeer-worker",
+         "orientdb-graphalytics", "youtrackdb-graphalytics", "orientdb-lsqb", "youtrackdb-lsqb"]
 
 
 def log(msg=""):
@@ -235,7 +236,8 @@ def step_python(args, report, out_dir, suite):
     # is the median of 3 timed runs (shared/bench_common.py: run_timed_warm, measure_repeated), nothing to configure.
     if suite == "m2":
         cmd += ["neo4j", "memgraph", "arangodb", "falkordb", "hugegraph",
-                "arcadedb", "kuzu", "ladybug", "duckpgq"]
+                "arcadedb", "kuzu", "ladybug", "duckpgq",
+                "orientdb", "youtrackdb"]       # BFS only (the other five metrics are N/A)
     log_file = os.path.join(out_dir, f"py-{suite}.log")
     outcome = bench_isolation.run_child(cmd, total_timeout=args.suite_timeout, idle_timeout=args.suite_idle,
                                         log_file=log_file, log=log)

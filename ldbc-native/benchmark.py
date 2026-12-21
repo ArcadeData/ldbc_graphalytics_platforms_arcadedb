@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-LDBC Graphalytics Benchmark: ArcadeDB (Docker) vs Kuzu vs DuckPGQ vs Memgraph vs Neo4j vs ArangoDB vs FalkorDB vs HugeGraph vs SurrealDB vs Dgraph
+LDBC Graphalytics Benchmark: ArcadeDB (Docker) vs Kuzu vs DuckPGQ vs Memgraph vs Neo4j vs ArangoDB vs FalkorDB vs HugeGraph vs OrientDB vs YouTrackDB (BFS only) vs SurrealDB vs Dgraph
 Dataset: datagen-7_5-fb (633K vertices, 34M edges, undirected, weighted)
 Algorithms: PageRank, WCC, BFS, LCC, SSSP, CDLP
 

@@ -45,6 +45,15 @@ QUERY_TIMEOUT = 300
 VENDOR_TOTAL_TIMEOUT = 3600   # 1 h for setup + load + all operations of one vendor
 VENDOR_IDLE_TIMEOUT = 600     # 10 min without any output = hung (2x QUERY_TIMEOUT)
 KILL_GRACE = 10               # seconds between SIGTERM and SIGKILL
+# A first run of OrientDB / YouTrackDB loads 34M edges (or the LSQB graph) through SQL and then times calls that run up to the
+# 5-minute limit: the default hour is too tight for them (OrientDB LSQB, first run: 676 s load + about 2,250 s of queries), so their
+# total limit is never below this floor (the idle limit stays: the runners print a heartbeat every minute).
+VENDOR_TOTAL_TIMEOUT_FLOOR = {"orientdb": 7200, "youtrackdb": 7200}
+
+
+def vendor_total_timeout(key, requested):
+    """The total time limit of one vendor: the requested one, but not below the floor of vendors whose first run is long."""
+    return max(requested, VENDOR_TOTAL_TIMEOUT_FLOOR.get(key, 0))
 
 
 class QueryTimeout(Exception):
@@ -867,7 +876,7 @@ def run_benchmarks(description, available_systems, summary_title, metrics,
             print(f"\n######## {name} ({suite}) ########")
             r, status = run_vendor_isolated(
                 suite, key, name, script, passthrough, metrics, dataset_sig,
-                args.vendor_timeout, args.idle_timeout, args.kill_grace, args.reset,
+                vendor_total_timeout(key, args.vendor_timeout), args.idle_timeout, args.kill_grace, args.reset,
                 run_dir, cleanup=cleanup, hugegraph_datasets=hugegraph_datasets)
         report["vendors"][key] = {"name": name, "status": status, "result": r}
         if isinstance(r, dict) and "error" not in r:
