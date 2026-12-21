@@ -285,6 +285,68 @@ class GraphalyticsBfsTests(unittest.TestCase):
         self.assertIn("no TRAVERSE", r["_na_reason"])
 
 
+class LsqbLimitTests(unittest.TestCase):
+    """The LSQB driver against a fake runner (no Docker, no database): the per-query limit and its experiment override."""
+
+    def setUp(self):
+        self.saved = os.environ.pop("ORIENT_LSQB_TIMEOUT", None)
+        self.calls = []
+        self.patches = [(of, "_exec", of._exec), (of, "_compile", of._compile), (of, "_image_info", of._image_info),
+                        (of.os.path, "isdir", of.os.path.isdir)]
+        of._compile = lambda container, cfg: None
+        of._image_info = lambda cfg, results: None
+        of.os.path.isdir = lambda path: True
+
+        def fake_exec(container, args, env=None, on_line=None):
+            props = dict(a[2:].split("=", 1) for a in args if a.startswith("-D") and "=" in a)
+            self.calls.append(props)
+            if props["phase"] == "load":
+                lines = ["  Load time: 12.50s"]
+            else:
+                q = int(props["only.queries"])
+                lines = [f"  Q{q} timeout after 3015.0s (limit 3000s, engine did not stop: JVM halted)"] if q == 3 \
+                    else [f"  Q{q} time: 1.50s  (count=7)"]
+            for line in lines:
+                if on_line:
+                    on_line(line)
+            return 0, lines
+        of._exec = fake_exec
+
+    def tearDown(self):
+        for mod, name, orig in self.patches:
+            setattr(mod, name, orig)
+        if self.saved is not None:
+            os.environ["ORIENT_LSQB_TIMEOUT"] = self.saved
+
+    def run_driver(self):
+        spec = bench_containers.spec_for("lsqb", "orientdb")
+        return of._run_lsqb("orientdb", of.ENGINES["orientdb"], spec, "social-network-sf1-merged-fk")
+
+    def limits(self):
+        return {p["query.timeout.ms"] for p in self.calls if p["phase"] == "query"}
+
+    def test_default_limit_is_the_five_minute_rule(self):
+        r = self.run_driver()
+        self.assertEqual(of.lsqb_timeout_s(), bench_common.QUERY_TIMEOUT)
+        self.assertEqual(self.limits(), {"300000"})
+        self.assertNotIn("_extended_limit_s", r)
+
+    def test_extended_limit_reaches_every_query_and_is_flagged(self):
+        os.environ["ORIENT_LSQB_TIMEOUT"] = "3000"
+        r = self.run_driver()
+        self.assertEqual(self.limits(), {"3000000"})
+        self.assertEqual(r["_extended_limit_s"], 3000)
+        self.assertEqual(r["load"], 12.5)
+        self.assertEqual(r["q3"], "timeout")
+        self.assertEqual(r["q1"], 1.5)
+
+    def test_limits_below_the_rule_or_garbage_are_refused(self):
+        for bad in ("60", "abc", "299", "3.5"):
+            os.environ["ORIENT_LSQB_TIMEOUT"] = bad
+            with self.assertRaises(ValueError, msg=bad):
+                of.lsqb_timeout_s()
+
+
 class DefaultVendorTests(unittest.TestCase):
     """OrientDB and YouTrackDB are in the weekly report: default vendors of both suites, a longer total limit for their long first run."""
 

@@ -12,7 +12,8 @@ no release jars on Maven Central), so there is no common wire protocol with Orie
 offer, and it is how Kuzu, DuckDB and LadybugDB are measured too. The LSQB queries return a single row, so the transport
 would not matter anyway.
 
-Limits (CLAUDE.md): every query call has 5 minutes. The runner enforces it itself (SELECT ... TIMEOUT, plus a watchdog that
+Limits (CLAUDE.md): every query call has 5 minutes (ORIENT_LSQB_TIMEOUT / ORIENT_BFS_TIMEOUT lengthen it for a flagged experiment,
+never for a result). The runner enforces it itself (SELECT ... TIMEOUT, plus a watchdog that
 halts the JVM, because YouTrackDB's hash-join MATCH plans ignore TIMEOUT), and every query runs in its own JVM so a halted one
 cannot disturb the next. The orchestrator's per-vendor limits (total, idle) still apply on top.
 """
@@ -154,6 +155,12 @@ def _run_lsqb(key, cfg, spec, dataset_dir):
     if not os.path.isdir(os.path.join(os.path.dirname(ORIENT_DIR), "datasets", dataset_dir)):
         return {"error": f"Dataset not found: datasets/{dataset_dir}"}
 
+    limit_s = lsqb_timeout_s()
+    if limit_s != bench_common.QUERY_TIMEOUT:
+        results["_extended_limit_s"] = limit_s
+        print(f"  NOTE: the query limit is {limit_s} s instead of {bench_common.QUERY_TIMEOUT} s (ORIENT_LSQB_TIMEOUT): an experiment, "
+              f"the times of this run are not results under the 5-minute rule and must not be ranked", flush=True)
+
     _compile(container, cfg)
 
     # ---- load (only when the data is not there yet: the runner decides from its load marker)
@@ -193,7 +200,7 @@ def _run_lsqb(key, cfg, spec, dataset_dir):
         t0 = time.time()
         _partial_start(qid)
         rc, lines = _exec(container, _java(cfg, dataset_dir, phase="query", only_queries=q,
-                                           query_timeout_ms=bench_common.QUERY_TIMEOUT * 1000),
+                                           query_timeout_ms=limit_s * 1000),
                           env=_lsqb_env(), on_line=on_query)
         if "time" in found:
             value = found["time"]
@@ -347,10 +354,11 @@ def bfs_mode():
     return mode
 
 
-def bfs_timeout_s():
-    """Limit of one BFS call in seconds: the 5-minute rule (`bench_common.QUERY_TIMEOUT`) unless ORIENT_BFS_TIMEOUT asks for a longer one.
-    A longer limit is an experiment ("does it finish at all?"): the result is flagged and never ranked against the 5-minute tables."""
-    raw = os.environ.get("ORIENT_BFS_TIMEOUT", "").strip()
+def _extended_limit_s(var):
+    """Limit of one call in seconds: the 5-minute rule (`bench_common.QUERY_TIMEOUT`) unless the environment variable `var` asks for a
+    longer one. A longer limit is an experiment ("does it finish at all?"): the result is flagged and never ranked against the
+    5-minute tables."""
+    raw = os.environ.get(var, "").strip()
     if not raw:
         return bench_common.QUERY_TIMEOUT
     try:
@@ -358,8 +366,18 @@ def bfs_timeout_s():
     except ValueError:
         seconds = 0
     if seconds < bench_common.QUERY_TIMEOUT:
-        raise ValueError(f"ORIENT_BFS_TIMEOUT must be a whole number of seconds of at least {bench_common.QUERY_TIMEOUT}, not {raw!r}")
+        raise ValueError(f"{var} must be a whole number of seconds of at least {bench_common.QUERY_TIMEOUT}, not {raw!r}")
     return seconds
+
+
+def bfs_timeout_s():
+    """Limit of one Graphalytics BFS call in seconds (ORIENT_BFS_TIMEOUT, see _extended_limit_s)."""
+    return _extended_limit_s("ORIENT_BFS_TIMEOUT")
+
+
+def lsqb_timeout_s():
+    """Limit of one LSQB query call (warm-up or timed run) in seconds (ORIENT_LSQB_TIMEOUT, see _extended_limit_s)."""
+    return _extended_limit_s("ORIENT_LSQB_TIMEOUT")
 
 
 def _graphalytics_env():

@@ -119,6 +119,9 @@ python3 lsqb_benchmark.py orientdb youtrackdb --vendor-timeout 14400   # the fir
 ```
 Every query runs in its own JVM with a watchdog (the engines' own `TIMEOUT` is not reliable, YouTrackDB ignores it in hash-join plans). The Java runner is also usable by
 hand for debugging: `-Dphase=sql -Dsql="stmt;;stmt"` runs ad-hoc statements.
+`ORIENT_LSQB_TIMEOUT=<seconds>` (at least 300, mirrors `ORIENT_BFS_TIMEOUT`) raises the per-call limit and the watchdog for an experiment; the JSON is flagged `_extended_limit_s` and the log prints a NOTE.
+Done once, 2026-12-21, with 3000 s for `orientdb` and `youtrackdb` (`results-lsqb-orientdb-youtrackdb-50min-2026-12-21.md`): at the owner's request those two README rows show the 50-minute numbers, marked ‡ with a footnote; never rank them
+against 5-minute rows, and don't put a longer-limit number in the README table without that marker.
 
 #### ArcadeDB Embedded (Mode 3)
 
