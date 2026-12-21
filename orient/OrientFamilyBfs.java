@@ -56,6 +56,7 @@ public final class OrientFamilyBfs {
     private static final double WARM_SLOW = 60.0;
 
     private static long lastProgress;
+    private static boolean matchMode;
 
     /** The traversal every statement below wraps: all vertices reachable from the source, each once, with its hop distance. */
     static String traverse(long source) {
@@ -71,6 +72,53 @@ public final class OrientFamilyBfs {
     /** The full output: one row (vertex id, distance) per reached vertex. */
     static String exportSql(long source, long timeoutMs) {
         return "SELECT id, $depth AS d FROM (" + traverse(source) + ") TIMEOUT " + timeoutMs + " EXCEPTION";
+    }
+
+    /**
+     * One BFS level written with MATCH only: every neighbour (both directions) of the vertices in :frontier, each once.
+     * A single MATCH with while: / depthAlias cannot do the whole BFS: OrientDB 3.2.59 enumerates every path (no visited set,
+     * 3,000 vertices and depth 70 ran out of a 2 GB heap) and YouTrackDB walks depth-first with a visited set (1,964 of 3,000
+     * vertices found, depths up to 70 where the real maximum is 64), so the depths are not distances. One MATCH per level
+     * does not depend on that: the runner keeps the visited set, the engine does the expansion.
+     */
+    static String levelSql(long timeoutMs) {
+        return "SELECT nid FROM (MATCH {class: Node, as: f, where: (id IN :frontier)}.both('Connects'){as: n} RETURN DISTINCT n.id AS nid) TIMEOUT "
+                + timeoutMs + " EXCEPTION";
+    }
+
+    /** Level-synchronous BFS over {@link #levelSql}. Fills dist (vertex id to distance); returns {reached incl. the source, maximum distance}. */
+    static long[] matchBfs(final SqlEngine e, final long source, final long timeoutMs, final Map<Long, Integer> dist) throws Exception {
+        final long begin = System.nanoTime();
+        return OrientFamilyLsqb.watched("BFS", timeoutMs, new java.util.concurrent.Callable<long[]>() {
+            public long[] call() throws Exception {
+                dist.clear();
+                dist.put(source, 0);
+                List<Long> frontier = new ArrayList<Long>();
+                frontier.add(source);
+                int depth = 0;
+                while (!frontier.isEmpty()) {
+                    long left = timeoutMs - (System.nanoTime() - begin) / 1_000_000L;
+                    if (left <= 0) throw new IllegalStateException("timeout: the BFS used its " + timeoutMs / 1000 + " s before level " + (depth + 1));
+                    long levelStart = System.nanoTime();
+                    List<Map<String, Object>> rows = e.query(levelSql(left), "frontier", frontier);
+                    long levelMs = (System.nanoTime() - levelStart) / 1_000_000L;
+                    List<Long> next = new ArrayList<Long>();
+                    for (Map<String, Object> r : rows) {
+                        Long id = ((Number) r.get("nid")).longValue();
+                        if (!dist.containsKey(id)) {
+                            dist.put(id, depth + 1);
+                            next.add(id);
+                        }
+                    }
+                    // one line per level: where the time goes (frontier size against statement time)
+                    OrientFamilyLsqb.out(String.format(Locale.ROOT, "  [level %d] frontier %d ids -> %d rows, %d new, %d ms",
+                            depth + 1, frontier.size(), rows.size(), next.size(), levelMs));
+                    if (!next.isEmpty()) depth++;
+                    frontier = next;
+                }
+                return new long[]{dist.size(), depth};
+            }
+        });
     }
 
     public static void main(String[] args) {
@@ -98,6 +146,8 @@ public final class OrientFamilyBfs {
         long timeoutMs = Long.getLong("query.timeout.ms", 300000L);
         boolean full = System.getProperty("output", "count").equals("full");
         String dumpFile = System.getProperty("dump.file", "/data/dump/BFS.out");
+        matchMode = System.getProperty("bfs.mode", "traverse").equals("match");     // traverse | match
+        if (matchMode) raiseDistinctLimit();
 
         SqlEngine engine = (SqlEngine) Class.forName(engineClass).getDeclaredConstructor().newInstance();
         File rootDir = new File(root);
@@ -112,7 +162,8 @@ public final class OrientFamilyBfs {
         rootDir.mkdirs();
 
         OrientFamilyLsqb.out("======================================================================");
-        OrientFamilyLsqb.out(engine.name().toUpperCase(Locale.ROOT) + " GRAPHALYTICS BFS (embedded, SQL TRAVERSE), dataset " + dataset);
+        OrientFamilyLsqb.out(engine.name().toUpperCase(Locale.ROOT) + " GRAPHALYTICS BFS (embedded, SQL "
+                + (matchMode ? "MATCH, one level per statement" : "TRAVERSE") + "), dataset " + dataset);
         OrientFamilyLsqb.out("======================================================================");
         OrientFamilyLsqb.out("  JVM: " + System.getProperty("java.vm.name") + " " + System.getProperty("java.version")
                 + ", max heap " + Runtime.getRuntime().maxMemory() / (1024 * 1024) + " MB");
@@ -134,6 +185,11 @@ public final class OrientFamilyBfs {
         }
         File vertexFile = new File(dataDir, dataset + ".v");
         File edgeFile = new File(dataDir, dataset + ".e");
+        if (phase.equals("scale")) {
+            scale(engine, vertexFile, timeoutMs);
+            engine.close();
+            return;
+        }
         if (mayLoad) {
             if (!loaded) {
                 long t0 = System.nanoTime();
@@ -153,6 +209,18 @@ public final class OrientFamilyBfs {
         if (phase.equals("all") || phase.equals("dump")) dump(engine, vertexFile, source, timeoutMs, dumpFile);
         engine.close();
         OrientFamilyLsqb.out("\nDone.");
+    }
+
+    /**
+     * Both engines refuse an in-heap DISTINCT with more than 500,000 entries in one query (a safety limit, not a result): the larger
+     * BFS levels of datagen-7_5-fb (633,432 vertices) pass it. The DISTINCT of one level holds at most one entry per vertex, so the
+     * limit is raised to 10,000,000. The two engines name the setting differently; it is read from a system property before the engine starts.
+     */
+    private static void raiseDistinctLimit() {
+        String limit = System.getProperty("distinct.limit", "10000000");
+        if (System.getProperty("query.maxHeapElementsAllowedPerOp") == null) System.setProperty("query.maxHeapElementsAllowedPerOp", limit);
+        if (System.getProperty("youtrackdb.query.maxHeapElementsAllowedPerOp") == null) System.setProperty("youtrackdb.query.maxHeapElementsAllowedPerOp", limit);
+        OrientFamilyLsqb.out("  In-heap DISTINCT limit set to " + limit + " entries per query (the engines' default is 500,000)");
     }
 
     /** Does the engine's SQL have the TRAVERSE statement? Prints one line the Python driver parses. */
@@ -270,8 +338,8 @@ public final class OrientFamilyBfs {
     // ------------------------------------------------------------------ BFS
 
     private static void runBfs(SqlEngine e, long source, long timeoutMs, boolean full) {
-        String sql = full ? exportSql(source, timeoutMs) : summarySql(source, timeoutMs);
-        OrientFamilyLsqb.out("\n[" + e.name() + "] Running BFS from vertex " + source + " (" + (full ? "full output" : "compute only") + ")...");
+        String sql = matchMode ? null : (full ? exportSql(source, timeoutMs) : summarySql(source, timeoutMs));
+        OrientFamilyLsqb.out("\n[" + e.name() + "] Running BFS from vertex " + source + " (" + (full ? "full output" : "compute only") + (matchMode ? ", MATCH per level" : "") + ")...");
         double warmup = -1;
         try {
             int warmupExtra = Integer.parseInt(OrientFamilyLsqb.env("GRAPHALYTICS_WARMUP", "0"));
@@ -309,6 +377,13 @@ public final class OrientFamilyBfs {
     private static double timedCall(SqlEngine e, long timeoutMs, String sql, boolean full, long[] result) throws Exception {
         long t0 = System.nanoTime();
         lastCallStart = t0;
+        if (matchMode) {
+            long[] r = matchBfs(e, Long.getLong("source", 6L), timeoutMs, new HashMap<Long, Integer>());
+            double sec = (System.nanoTime() - t0) / 1e9;
+            result[0] = r[0];
+            result[1] = r[1];
+            return sec;
+        }
         List<Map<String, Object>> rows = OrientFamilyLsqb.guarded("BFS", timeoutMs, e, sql);
         double s = (System.nanoTime() - t0) / 1e9;
         // the default TIMEOUT strategy (RETURN) hands back what was found so far: never report that as a result
@@ -332,9 +407,17 @@ public final class OrientFamilyBfs {
     private static void dump(SqlEngine e, File vertexFile, long source, long timeoutMs, String dumpFile) throws Exception {
         OrientFamilyLsqb.out("\n[" + e.name() + "] Exporting the BFS output of vertex " + source + "...");
         lastCallStart = System.nanoTime();
-        List<Map<String, Object>> rows = OrientFamilyLsqb.guarded("BFS export", timeoutMs, e, exportSql(source, timeoutMs));
-        Map<Long, Long> dist = new HashMap<Long, Long>(rows.size() * 2);
-        for (Map<String, Object> r : rows) dist.put(((Number) r.get("id")).longValue(), ((Number) r.get("d")).longValue());
+        Map<Long, Long> dist;
+        if (matchMode) {
+            Map<Long, Integer> levels = new HashMap<Long, Integer>();
+            matchBfs(e, source, timeoutMs, levels);
+            dist = new HashMap<Long, Long>(levels.size() * 2);
+            for (Map.Entry<Long, Integer> en : levels.entrySet()) dist.put(en.getKey(), en.getValue().longValue());
+        } else {
+            List<Map<String, Object>> rows = OrientFamilyLsqb.guarded("BFS export", timeoutMs, e, exportSql(source, timeoutMs));
+            dist = new HashMap<Long, Long>(rows.size() * 2);
+            for (Map<String, Object> r : rows) dist.put(((Number) r.get("id")).longValue(), ((Number) r.get("d")).longValue());
+        }
         File out = new File(dumpFile);
         out.getParentFile().mkdirs();
         long written = 0, reached = 0;
@@ -356,6 +439,38 @@ public final class OrientFamilyBfs {
     }
 
     // ------------------------------------------------------------------ helpers
+
+    /**
+     * Debug helper (-Dphase=scale -Dscale.sizes=100,1000,...): the time of one level statement against the size of its frontier (the
+     * first N vertex ids of the file), twice per size, to see how a plan scales with the frontier. Not a benchmark.
+     */
+    private static void scale(final SqlEngine e, File vertexFile, final long timeoutMs) throws Exception {
+        raiseDistinctLimit();
+        String[] sizes = System.getProperty("scale.sizes", "100,1000,5000,10000,20000").split(",");
+        int max = 0;
+        for (String s : sizes) max = Math.max(max, Integer.parseInt(s.trim()));
+        List<Long> ids = new ArrayList<Long>();
+        BufferedReader vr = reader(vertexFile);
+        String line;
+        while (ids.size() < max && (line = vr.readLine()) != null) {
+            line = line.trim();
+            if (!line.isEmpty()) ids.add(Long.parseLong(line));
+        }
+        vr.close();
+        for (String s : sizes) {
+            final List<Long> frontier = new ArrayList<Long>(ids.subList(0, Math.min(Integer.parseInt(s.trim()), ids.size())));
+            for (int rep = 1; rep <= 2; rep++) {
+                long t0 = System.nanoTime();
+                int rows = OrientFamilyLsqb.watched("scale", timeoutMs, new java.util.concurrent.Callable<Integer>() {
+                    public Integer call() throws Exception {
+                        return e.query(levelSql(timeoutMs), "frontier", frontier).size();
+                    }
+                });
+                OrientFamilyLsqb.out(String.format(Locale.ROOT, "  [scale] frontier %d ids -> %d rows, run %d: %d ms",
+                        frontier.size(), rows, rep, (System.nanoTime() - t0) / 1_000_000L));
+            }
+        }
+    }
 
     /** Debug helper: statements separated by ";;", each with its time and the first rows. */
     private static void runSql(SqlEngine e, String sql, long timeoutMs) throws Exception {

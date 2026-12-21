@@ -390,7 +390,16 @@ public final class OrientFamilyLsqb {
      * cannot be interrupted. So when the call is still running a few seconds after the limit, the watchdog reports the
      * timeout and halts the JVM; the orchestrator runs every query in its own JVM, so nothing else is lost.
      */
-    static List<Map<String, Object>> guarded(final String label, final long timeoutMs, SqlEngine e, String sql) throws Exception {
+    static List<Map<String, Object>> guarded(final String label, final long timeoutMs, final SqlEngine e, final String sql) throws Exception {
+        return watched(label, timeoutMs, new java.util.concurrent.Callable<List<Map<String, Object>>>() {
+            public List<Map<String, Object>> call() throws Exception {
+                return e.query(sql);
+            }
+        });
+    }
+
+    /** Runs {@code body} under the watchdog described above (heartbeat every 60 s, JVM halted at limit + 15 s). */
+    static <T> T watched(final String label, final long timeoutMs, java.util.concurrent.Callable<T> body) throws Exception {
         final long begin = System.nanoTime();
         final java.util.concurrent.atomic.AtomicBoolean finished = new java.util.concurrent.atomic.AtomicBoolean(false);
         Thread watchdog = new Thread(new Runnable() {
@@ -420,7 +429,7 @@ public final class OrientFamilyLsqb {
         watchdog.setDaemon(true);
         watchdog.start();
         try {
-            return e.query(sql);
+            return body.call();
         } finally {
             finished.set(true);
             watchdog.interrupt();

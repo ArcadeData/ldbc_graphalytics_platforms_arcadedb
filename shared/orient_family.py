@@ -234,28 +234,35 @@ def _run_graphalytics(key, cfg, spec, dataset, source):
         return {"error": f"Dataset not found: datasets/{dataset}"}
     vendor_label = cfg["label"]
     output = "count" if bench_common.compute_only() else "full"
-    common = {"dataset": dataset, "source": source}
+    mode = bfs_mode()
+    common = {"dataset": dataset, "source": source, "bfs_mode": mode}
+    results["_bfs_mode"] = mode
+    limit_s = bfs_timeout_s()
+    if limit_s != bench_common.QUERY_TIMEOUT:
+        results["_extended_limit_s"] = limit_s
+        print(f"  NOTE: the BFS limit is {limit_s} s instead of {bench_common.QUERY_TIMEOUT} s (ORIENT_BFS_TIMEOUT): an experiment, "
+              f"the BFS time of this run is not a result under the 5-minute rule and must not be ranked", flush=True)
 
     _compile(container, cfg)
 
-    # ---- does the engine's SQL have TRAVERSE at all? (YouTrackDB 0.5.0-beta does not: nothing to load or time then)
-    probe = {}
+    # ---- TRAVERSE mode only: does the engine's SQL have the statement at all? (YouTrackDB 0.5.0-beta does not: nothing to load or time then)
+    if mode == "traverse":
+        probe = {}
 
-    def on_probe(line):
-        m = TRAVERSE_RE.match(line)
-        if m:
-            probe["supported"], probe["why"] = m.group(1) == "supported", m.group(2)
+        def on_probe(line):
+            m = TRAVERSE_RE.match(line)
+            if m:
+                probe["supported"], probe["why"] = m.group(1) == "supported", m.group(2)
 
-    _exec(container, _java(cfg, dataset, runner="OrientFamilyBfs", phase="probe", **common), on_line=on_probe)
-    if not probe.get("supported"):
-        why = probe.get("why") or "the probe gave no answer"
-        print(f"  {vendor_label}: no TRAVERSE statement in its SQL ({why}); a server-side BFS cannot be written "
-              f"(its MATCH ... while: reports depths that differ from the BFS distances), so every algorithm is N/A and nothing is loaded",
-              flush=True)
-        for name in ("BFS", *NOT_IMPLEMENTED):
-            results[bench_common._metric_key(name)] = "N/A"
-        results["_na_reason"] = f"no TRAVERSE statement in the SQL ({why})"
-        return results
+        _exec(container, _java(cfg, dataset, runner="OrientFamilyBfs", phase="probe", **common), on_line=on_probe)
+        if not probe.get("supported"):
+            why = probe.get("why") or "the probe gave no answer"
+            print(f"  {vendor_label}: no TRAVERSE statement in its SQL ({why}); with ORIENT_BFS=traverse every algorithm is N/A and nothing is loaded "
+                  f"(the default ORIENT_BFS=match runs the BFS with one MATCH per level on both engines)", flush=True)
+            for name in ("BFS", *NOT_IMPLEMENTED):
+                results[bench_common._metric_key(name)] = "N/A"
+            results["_na_reason"] = f"no TRAVERSE statement in the SQL ({why})"
+            return results
 
     # ---- load (the runner decides from its load marker; the Python side only records the time of a load that happened)
     state = {"load": None}
@@ -298,7 +305,7 @@ def _run_graphalytics(key, cfg, spec, dataset, source):
         t0 = time.time()
         _partial_start("bfs")
         rc, lines = _exec(container, _java(cfg, dataset, runner="OrientFamilyBfs", phase="bfs", output=output,
-                                           query_timeout_ms=bench_common.QUERY_TIMEOUT * 1000, **common),
+                                           query_timeout_ms=limit_s * 1000, **common),
                           env=_graphalytics_env(), on_line=on_bfs)
         if "time" in found:
             value = found["time"]
@@ -317,7 +324,7 @@ def _run_graphalytics(key, cfg, spec, dataset, source):
     # ---- untimed export of the full output of the same traversal, for the official validation
     if bench_common.dump_enabled():
         rc, lines = _exec(container, _java(cfg, dataset, runner="OrientFamilyBfs", phase="dump", dump_file=DUMP_FILE,
-                                           query_timeout_ms=bench_common.QUERY_TIMEOUT * 1000, **common))
+                                           query_timeout_ms=limit_s * 1000, **common))
         target = os.path.join(bench_common.dump_dir(), f"{key}-BFS.out")
         if rc == 0:
             os.makedirs(bench_common.dump_dir(), exist_ok=True)
@@ -330,6 +337,29 @@ def _run_graphalytics(key, cfg, spec, dataset, source):
     results["_server_time"] = dict(bench_common.SERVER_TIMES)
     results["_output"] = bench_common.OUTPUT_MODE
     return results
+
+
+def bfs_mode():
+    """ORIENT_BFS=match (default): one SQL MATCH per BFS level, the same statement on OrientDB and YouTrackDB; traverse: TRAVERSE ... STRATEGY BREADTH_FIRST."""
+    mode = os.environ.get("ORIENT_BFS", "match").strip().lower()
+    if mode not in ("match", "traverse"):
+        raise ValueError(f"ORIENT_BFS must be 'match' or 'traverse', not {mode!r}")
+    return mode
+
+
+def bfs_timeout_s():
+    """Limit of one BFS call in seconds: the 5-minute rule (`bench_common.QUERY_TIMEOUT`) unless ORIENT_BFS_TIMEOUT asks for a longer one.
+    A longer limit is an experiment ("does it finish at all?"): the result is flagged and never ranked against the 5-minute tables."""
+    raw = os.environ.get("ORIENT_BFS_TIMEOUT", "").strip()
+    if not raw:
+        return bench_common.QUERY_TIMEOUT
+    try:
+        seconds = int(raw)
+    except ValueError:
+        seconds = 0
+    if seconds < bench_common.QUERY_TIMEOUT:
+        raise ValueError(f"ORIENT_BFS_TIMEOUT must be a whole number of seconds of at least {bench_common.QUERY_TIMEOUT}, not {raw!r}")
+    return seconds
 
 
 def _graphalytics_env():

@@ -30,8 +30,8 @@ AVAILABLE_SYSTEMS = {
     "hugegraph": ("HugeGraph", _hugegraph),
     "surrealdb": ("SurrealDB", _surrealdb),
     "dgraph": ("Dgraph", _dgraph),
-    "orientdb": ("OrientDB", _orientdb),          # BFS only (SQL TRAVERSE), embedded runner; same code as youtrackdb
-    "youtrackdb": ("YouTrackDB", _youtrackdb),    # JetBrains' fork of OrientDB; no TRAVERSE in 0.5.0-beta: all N/A
+    "orientdb": ("OrientDB", _orientdb),          # BFS only (SQL MATCH per level or TRAVERSE), embedded runner; same code as youtrackdb
+    "youtrackdb": ("YouTrackDB", _youtrackdb),    # JetBrains' fork of OrientDB; BFS only, MATCH per level (no TRAVERSE in 0.5.0-beta)
 }
 
 GRAPHALYTICS_METRICS = ["load", "pagerank", "wcc", "lcc", "bfs", "sssp", "cdlp"]

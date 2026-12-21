@@ -145,10 +145,12 @@ class GraphalyticsBfsTests(unittest.TestCase):
         bench_common.SUMMARY_CHECKS.clear()
         bench_common.SERVER_TIMES.clear()
         self.dump_dir = tempfile.mkdtemp()
-        self.saved = {k: os.environ.get(k) for k in ("GRAPHALYTICS_DUMP_DIR", "GRAPHALYTICS_DUMP_ONLY")}
+        self.saved = {k: os.environ.get(k) for k in ("GRAPHALYTICS_DUMP_DIR", "GRAPHALYTICS_DUMP_ONLY", "ORIENT_BFS", "ORIENT_BFS_TIMEOUT")}
         os.environ["GRAPHALYTICS_DUMP_DIR"] = self.dump_dir
         os.environ.pop("GRAPHALYTICS_DUMP_ONLY", None)
-        self.calls, self.copies = [], []
+        os.environ.pop("ORIENT_BFS", None)
+        os.environ.pop("ORIENT_BFS_TIMEOUT", None)
+        self.calls, self.copies, self.props = [], [], []
         self.patches = [(of, "_exec", of._exec), (of, "_compile", of._compile), (of, "_image_info", of._image_info),
                         (of.subprocess, "run", of.subprocess.run)]
         of._compile = lambda container, cfg: None
@@ -175,6 +177,7 @@ class GraphalyticsBfsTests(unittest.TestCase):
         def fake_exec(container, args, env=None, on_line=None):
             phase = next(a for a in args if a.startswith("-Dphase=")).split("=")[1]
             self.calls.append(phase)
+            self.props.append(dict(a[2:].split("=", 1) for a in args if a.startswith("-D") and "=" in a))
             lines = {"probe": [probe_line], "load": ["  Load time: 12.50s"], "bfs": [bfs_line] if bfs_line else [],
                      "dump": ["  [dump] BFS -> x"]}[phase]
             for line in lines:
@@ -191,7 +194,9 @@ class GraphalyticsBfsTests(unittest.TestCase):
         n, agg = bench_common.reference_summary("BFS")
         self.fake_runner(f"  BFS time: 0.2500s  (n={n}, agg={int(agg)})")
         r = self.run_driver()
-        self.assertEqual(self.calls, ["probe", "load", "bfs", "dump"])
+        self.assertEqual(self.calls, ["load", "bfs", "dump"])      # MATCH mode (default): no TRAVERSE probe
+        self.assertEqual(r["_bfs_mode"], "match")
+        self.assertTrue(all(p["bfs.mode"] == "match" for p in self.props))
         self.assertEqual(r["load"], 12.5)
         self.assertEqual(r["bfs"], 0.25)
         for metric in ("pagerank", "wcc", "lcc", "sssp", "cdlp"):
@@ -220,10 +225,56 @@ class GraphalyticsBfsTests(unittest.TestCase):
         os.environ["GRAPHALYTICS_DUMP_ONLY"] = "1"
         self.fake_runner("")
         r = self.run_driver()
-        self.assertEqual(self.calls, ["probe", "load", "dump"])
+        self.assertEqual(self.calls, ["load", "dump"])
         self.assertNotIn("bfs", r)
 
-    def test_engine_without_traverse_is_na_everywhere_and_loads_nothing(self):
+    def test_traverse_mode_probes_first_and_passes_the_mode(self):
+        os.environ["ORIENT_BFS"] = "traverse"
+        n, agg = bench_common.reference_summary("BFS")
+        self.fake_runner(f"  BFS time: 0.2500s  (n={n}, agg={int(agg)})")
+        r = self.run_driver()
+        self.assertEqual(self.calls, ["probe", "load", "bfs", "dump"])
+        self.assertEqual(r["_bfs_mode"], "traverse")
+        self.assertTrue(all(p["bfs.mode"] == "traverse" for p in self.props))
+
+    def test_default_limit_is_the_five_minute_rule(self):
+        n, agg = bench_common.reference_summary("BFS")
+        self.fake_runner(f"  BFS time: 0.2500s  (n={n}, agg={int(agg)})")
+        r = self.run_driver()
+        self.assertEqual(of.bfs_timeout_s(), bench_common.QUERY_TIMEOUT)
+        self.assertNotIn("_extended_limit_s", r)
+        self.assertEqual({p["query.timeout.ms"] for p in self.props if "query.timeout.ms" in p}, {"300000"})
+
+    def test_extended_limit_reaches_the_bfs_and_the_export_and_is_flagged(self):
+        os.environ["ORIENT_BFS_TIMEOUT"] = "900"
+        n, agg = bench_common.reference_summary("BFS")
+        self.fake_runner(f"  BFS time: 420.0000s  (n={n}, agg={int(agg)})")
+        r = self.run_driver()
+        self.assertEqual(r["_extended_limit_s"], 900)
+        limits = {phase: p.get("query.timeout.ms") for phase, p in zip(self.calls, self.props)}
+        self.assertEqual((limits["bfs"], limits["dump"]), ("900000", "900000"))
+
+    def test_limits_below_the_rule_or_garbage_are_refused(self):
+        for bad in ("60", "abc", "299"):
+            os.environ["ORIENT_BFS_TIMEOUT"] = bad
+            with self.assertRaises(ValueError, msg=bad):
+                of.bfs_timeout_s()
+
+    def test_unknown_bfs_mode_is_refused(self):
+        os.environ["ORIENT_BFS"] = "dijkstra"
+        with self.assertRaises(ValueError):
+            of.bfs_mode()
+
+    def test_match_mode_runs_on_youtrackdb_too(self):
+        n, agg = bench_common.reference_summary("BFS")
+        self.fake_runner(f"  BFS time: 0.2500s  (n={n}, agg={int(agg)})")
+        spec = bench_containers.spec_for("graphalytics", "youtrackdb")
+        r = of._run_graphalytics("youtrackdb", of.ENGINES["youtrackdb"], spec, "datagen-7_5-fb", 6)
+        self.assertEqual(self.calls, ["load", "bfs", "dump"])
+        self.assertEqual(r["bfs"], 0.25)
+
+    def test_engine_without_traverse_is_na_everywhere_and_loads_nothing_in_traverse_mode(self):
+        os.environ["ORIENT_BFS"] = "traverse"
         self.fake_runner("", probe_line="  TRAVERSE: not supported (CommandSQLParsingException: Error parsing query:)")
         spec = bench_containers.spec_for("graphalytics", "youtrackdb")
         r = of._run_graphalytics("youtrackdb", of.ENGINES["youtrackdb"], spec, "datagen-7_5-fb", 6)

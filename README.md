@@ -88,7 +88,7 @@ Every number is a **warm** number (first call discarded, median of 3 timed runs)
 | Benchmark | What it measures | Detailed page |
 |---|---|---|
 | Graphalytics, official framework (Mode 1) | ArcadeDB only, official LDBC harness, one graph load per algorithm | [docs/benchmark-graphalytics-official.md](docs/benchmark-graphalytics-official.md) |
-| Graphalytics, multi-vendor (Mode 2), `datagen-7_5-fb` | 6 algorithms, 10 systems (plus OrientDB, BFS only, and YouTrackDB, all N/A), 633K vertices / 34M edges | [docs/benchmark-graphalytics-multivendor.md](docs/benchmark-graphalytics-multivendor.md) |
+| Graphalytics, multi-vendor (Mode 2), `datagen-7_5-fb` | 6 algorithms, 10 systems (plus OrientDB and YouTrackDB, BFS only), 633K vertices / 34M edges | [docs/benchmark-graphalytics-multivendor.md](docs/benchmark-graphalytics-multivendor.md) |
 | Graphalytics, multi-vendor, `graph500-22` | 5 algorithms, 10 systems, 2.4M vertices / 64M edges | [docs/benchmark-graphalytics-graph500-22.md](docs/benchmark-graphalytics-graph500-22.md) |
 | LSQB SF1 (Mode 3) | 9 subgraph pattern matching queries, 10 systems | [docs/benchmark-lsqb.md](docs/benchmark-lsqb.md) |
 | ArcadeDB native image against the JVM Docker image | `arcadedata/arcadedb:latest-native` (GraalVM, no JVM) and a JVM image of the same engine commit on both Graphalytics graphs: compute equal to 1.6x slower, wall-clock slower, start-up 4.5x faster, 20-40% less peak memory | [docs/benchmark-arcadedb-native-image.md](docs/benchmark-arcadedb-native-image.md) |
@@ -111,12 +111,12 @@ Seconds, **engine-reported compute time** of the algorithm (like the official Gr
 | ArangoDB \* | 726 | 70.3 | 23.9 | 35.6 | N/A | 142 | 211✗ | 21.1 |
 | FalkorDB | 116 | 0.96✗ | 0.96 | 0.059 | N/A | N/A | 6.96✗ | 8.3 |
 | HugeGraph | 34.7 | 2.45 | 0.306 | 0.201 | 115 | N/A | 22.3✗ | 4.0 |
-| OrientDB 3.2.59 ‖ | 2049 | N/A | N/A | 239 | N/A | N/A | N/A | 16.0 |
-| YouTrackDB 0.5.0-beta ‖ | N/A | N/A | N/A | N/A | N/A | N/A | N/A | n/a |
+| OrientDB 3.2.59 ‖ | 2049 | N/A | N/A | 253 | N/A | N/A | N/A | 13.8 |
+| YouTrackDB 0.5.0-beta ‖ | 1560 | N/A | N/A | timeout | N/A | N/A | N/A | 16.0 |
 
 ♦ DuckPGQ's WCC varies between 1.8 s and 8.0 s across runs on this machine (median of three runs shown).
 
-‖ Embedded, SQL only, both on Temurin 21, measured 2026-12-20 (OrientDB 3.2.59 `orientdb:3.2.59`, YouTrackDB `0.5.0-beta-2026-12-05`). Neither engine has PageRank, WCC, CDLP, LCC or SSSP, so OrientDB runs **BFS only**: `TRAVERSE both('Connects') ... STRATEGY BREADTH_FIRST` from vertex 6, compute-only summary in process; its warm-up call took 201.5 s (over the 60 s rule), so the value is one timed run, and the full output of all 633,432 vertices matches the official reference 100%. The load goes through SQL (34.2M `CREATE EDGE`, 16.7K edges/s); peak memory is the container (12 GB heap plus a 17.7 GB default disk cache). YouTrackDB's SQL has **no `TRAVERSE` statement** (the probe is rejected by its parser), so the driver reports every metric N/A without loading. Details: [docs/benchmark-graphalytics-multivendor.md](docs/benchmark-graphalytics-multivendor.md#orientdb-and-youtrackdb-bfs-only).
+‖ Embedded, SQL only, both on Temurin 21, measured 2026-12-20 (OrientDB 3.2.59, YouTrackDB 0.5.0-beta-2026-12-05). Neither engine has PageRank, WCC, CDLP, LCC or SSSP, so those are N/A and only **BFS** is run. BFS is written with `MATCH` only, the same statement on both engines: one `MATCH` per level expands the whole frontier (`id IN :frontier`, `.both('Connects')`, `DISTINCT`) and the runner keeps the visited set, because a single `MATCH ... while:` cannot do BFS on either engine. OrientDB: 253.4 s, one timed run after a 266.6 s warm-up (over the 60 s rule), the distance of all 633,432 vertices identical to the official output (its `TRAVERSE` BFS: 238.7 s, valid). YouTrackDB: no `TRAVERSE` statement, and its `MATCH` BFS does not finish within the 5-minute limit (**timeout**, so there is no output to validate and it is not ranked); run as an experiment with a 15-minute limit, its first call finished in 872 s (94% of it in one level, a frontier of 505,594 ids), the timed repeat (904.5 s) and the export (915 s) did not. Load through SQL `CREATE EDGE` (OrientDB 2049 s, YouTrackDB 1560 s); memory is the container peak (12 GB heap plus the default 17.7 GB disk cache; OrientDB `TRAVERSE` run 16.0). Details: [docs/benchmark-graphalytics-multivendor.md](docs/benchmark-graphalytics-multivendor.md#orientdb-and-youtrackdb-bfs-only).
 
 ### Graphalytics, `graph500-22` (2,396,657 vertices, 64,155,735 edges)
 

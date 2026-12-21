@@ -71,11 +71,13 @@ published on its own schedule): `scripts/native_vs_jvm.py` does the paired, inte
 Results and caveats: `docs/benchmark-arcadedb-native-image.md`.
 
 `orientdb` and `youtrackdb` (same runner family as in Mode 3, `orient/OrientFamilyBfs.java`, SQL only) can run **BFS only**: neither engine has PageRank, WCC, CDLP, LCC or SSSP procedures, so
-those five metrics are N/A. BFS is `TRAVERSE both('Connects') FROM <vertex 6> STRATEGY BREADTH_FIRST` on the graph loaded once (each undirected edge stored once, traversed with `both()`); the timed call
-is compute only (reached vertices incl. the source, max distance, checked against the reference by `check_summary`) and the full output is exported untimed for `scripts/validate_outputs.py`.
-The driver probes the engine for `TRAVERSE` first: **YouTrackDB 0.5.0-beta-2026-12-05 has no `TRAVERSE` statement**, so it reports all six algorithms N/A in about 2 s and loads nothing (a later image
-that accepts it runs the BFS unchanged). OrientDB 3.2.59 (Temurin 21) loads in 2049 s and answers BFS in 238.7 s (validated, 100% of the 633,432 vertices; first run 2026-12-20, `docs/benchmark-graphalytics-multivendor.md`).
-`scripts/graphalytics_mini_bfs.py` builds a 20K-vertex subset of `datagen-7_5-fb` with its official reference (distances preserved) to smoke-test a runner change in seconds before the 34-minute load.
+those five metrics are N/A. The BFS (`ORIENT_BFS=match`, the default) is **one SQL `MATCH` per level** that expands the whole frontier (`id IN :frontier`, `.both('Connects')`, `DISTINCT`), the same text on both
+engines, with the visited set in the runner (a single `MATCH ... while:` is not a BFS on either engine; the engines' in-heap `DISTINCT` limit of 500,000 is raised to 10,000,000 by the runner). `ORIENT_BFS=traverse` runs
+`TRAVERSE both('Connects') FROM <vertex 6> STRATEGY BREADTH_FIRST` instead (OrientDB only: YouTrackDB 0.5.0-beta has no `TRAVERSE`, the driver probes for it and reports N/A without loading). The graph is loaded once
+(each undirected edge stored once, traversed with `both()`); the timed call is compute only (reached vertices incl. the source, max distance, checked against the reference by `check_summary`) and the full output is
+exported untimed for `scripts/validate_outputs.py`. Results (2026-12-20, `docs/benchmark-graphalytics-multivendor.md`): OrientDB loads in 2049 s and answers BFS in 253.4 s (`MATCH`) or 238.7 s (`TRAVERSE`), valid on all 633,432
+vertices; YouTrackDB loads in 1560 s and its `MATCH` BFS times out at the 5-minute limit. `scripts/graphalytics_mini_bfs.py` builds a 20K-vertex subset of `datagen-7_5-fb` with its official reference (distances preserved)
+to smoke-test a runner change in seconds before the 25-35 minute load. `ORIENT_BFS_TIMEOUT=<seconds>` (at least 300) lengthens the BFS limit for an experiment such as "does it finish at all?" (2026-12-20, YouTrackDB: first call 872 s with 900 s); the JSON is flagged `_extended_limit_s` and the time is never ranked or put in the tables. The runner prints one `[level N]` line per BFS level (frontier, rows, ms).
 ```bash
 cd ldbc-native
 python3 benchmark.py orientdb youtrackdb --vendor-timeout 14400     # the first run loads ~34M edges through SQL (about 20 minutes each)
