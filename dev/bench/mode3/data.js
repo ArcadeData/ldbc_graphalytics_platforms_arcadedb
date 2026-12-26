@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798168525091,
+  "lastUpdate": 1798255012768,
   "repoUrl": "https://github.com/ArcadeData/ldbc_graphalytics_platforms_arcadedb",
   "entries": {
     "ArcadeDB Mode 3 — LSQB Embedded (SF0.1)": [
@@ -8274,6 +8274,78 @@ window.BENCHMARK_DATA = {
           {
             "name": "Q8",
             "value": 0.02,
+            "unit": "s"
+          },
+          {
+            "name": "Q9",
+            "value": 0.02,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Luca Garulli",
+            "username": "lvca",
+            "email": "lvca@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "Luca Garulli",
+            "username": "lvca",
+            "email": "lvca@users.noreply.github.com"
+          },
+          "id": "3565df036db6dcf2e904a0a678dbd039322bec4b",
+          "message": "Show OrientDB and YouTrackDB LSQB results with a 50-minute limit per query\n\nORIENT_LSQB_TIMEOUT (seconds, at least 300) raises the per-call limit and the watchdog of the\norient-family LSQB runner for an experiment; the JSON is flagged _extended_limit_s and the log\nprints a NOTE. Run once on 2026-12-21 with 3000 s on the loaded data: OrientDB now answers Q1\n(1240 s) and Q6 (2555 s), YouTrackDB Q3 (1136 s) and Q6 (751 s); Q9 times out on both, Q3 also on\nOrientDB. Every answered count matches the official one.\n\nThe two README rows (and the same rows on docs/benchmark-lsqb.md) show the 50-minute run, marked\nwith a footnote that says the limit differs from the 5 minutes of every other row. New results file\nwith the raw numbers, warm-ups, memory and the ArcadeDB columns of the earlier runs (not re-run).",
+          "timestamp": "2026-12-21T15:59:45Z",
+          "url": "https://github.com/ArcadeData/ldbc_graphalytics_platforms_arcadedb/commit/3565df036db6dcf2e904a0a678dbd039322bec4b"
+        },
+        "date": 1798255012299,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "LOAD",
+            "value": 12.39,
+            "unit": "s"
+          },
+          {
+            "name": "Q1",
+            "value": 0.02,
+            "unit": "s"
+          },
+          {
+            "name": "Q2",
+            "value": 0.02,
+            "unit": "s"
+          },
+          {
+            "name": "Q3",
+            "value": 0.01,
+            "unit": "s"
+          },
+          {
+            "name": "Q4",
+            "value": 0.02,
+            "unit": "s"
+          },
+          {
+            "name": "Q5",
+            "value": 0.03,
+            "unit": "s"
+          },
+          {
+            "name": "Q6",
+            "value": 0.02,
+            "unit": "s"
+          },
+          {
+            "name": "Q7",
+            "value": 0.01,
+            "unit": "s"
+          },
+          {
+            "name": "Q8",
+            "value": 0.01,
             "unit": "s"
           },
           {
