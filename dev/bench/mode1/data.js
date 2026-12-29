@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798427779335,
+  "lastUpdate": 1798514269040,
   "repoUrl": "https://github.com/ArcadeData/ldbc_graphalytics_platforms_arcadedb",
   "entries": {
     "ArcadeDB Mode 1 — Official LDBC Graphalytics": [
@@ -9429,6 +9429,88 @@ window.BENCHMARK_DATA = {
           {
             "name": "WCC processing",
             "value": 10.337,
+            "unit": "s"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "name": "Luca Garulli",
+            "username": "lvca",
+            "email": "lvca@users.noreply.github.com"
+          },
+          "committer": {
+            "name": "Luca Garulli",
+            "username": "lvca",
+            "email": "lvca@users.noreply.github.com"
+          },
+          "id": "3565df036db6dcf2e904a0a678dbd039322bec4b",
+          "message": "Show OrientDB and YouTrackDB LSQB results with a 50-minute limit per query\n\nORIENT_LSQB_TIMEOUT (seconds, at least 300) raises the per-call limit and the watchdog of the\norient-family LSQB runner for an experiment; the JSON is flagged _extended_limit_s and the log\nprints a NOTE. Run once on 2026-12-21 with 3000 s on the loaded data: OrientDB now answers Q1\n(1240 s) and Q6 (2555 s), YouTrackDB Q3 (1136 s) and Q6 (751 s); Q9 times out on both, Q3 also on\nOrientDB. Every answered count matches the official one.\n\nThe two README rows (and the same rows on docs/benchmark-lsqb.md) show the 50-minute run, marked\nwith a footnote that says the limit differs from the 5 minutes of every other row. New results file\nwith the raw numbers, warm-ups, memory and the ArcadeDB columns of the earlier runs (not re-run).",
+          "timestamp": "2026-12-21T15:59:45Z",
+          "url": "https://github.com/ArcadeData/ldbc_graphalytics_platforms_arcadedb/commit/3565df036db6dcf2e904a0a678dbd039322bec4b"
+        },
+        "date": 1798514268192,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "SSSP load",
+            "value": 85.43,
+            "unit": "s"
+          },
+          {
+            "name": "SSSP processing",
+            "value": 21.012,
+            "unit": "s"
+          },
+          {
+            "name": "CDLP load",
+            "value": 61.793,
+            "unit": "s"
+          },
+          {
+            "name": "CDLP processing",
+            "value": 29.107,
+            "unit": "s"
+          },
+          {
+            "name": "PR load",
+            "value": 61.793,
+            "unit": "s"
+          },
+          {
+            "name": "PR processing",
+            "value": 8.579,
+            "unit": "s"
+          },
+          {
+            "name": "BFS load",
+            "value": 61.793,
+            "unit": "s"
+          },
+          {
+            "name": "BFS processing",
+            "value": 21.278,
+            "unit": "s"
+          },
+          {
+            "name": "LCC load",
+            "value": 61.793,
+            "unit": "s"
+          },
+          {
+            "name": "LCC processing",
+            "value": 20.883,
+            "unit": "s"
+          },
+          {
+            "name": "WCC load",
+            "value": 61.793,
+            "unit": "s"
+          },
+          {
+            "name": "WCC processing",
+            "value": 11.942,
             "unit": "s"
           }
         ]
